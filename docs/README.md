@@ -1,0 +1,12 @@
+# MotionCopy 设计文档索引与版本演进台账
+
+本目录用于沉淀 MotionCopy 各阶段的产品定位、UI 交互分析、架构设计、数据模型、接口契约与关键架构决策（ADR），随代码仓库一并接受 Git 版本管理，确保每一次大改版都可回溯。
+
+## 版本演进台账
+
+| 版本 | 状态 | 核心里程碑 | 对应文档 / Git 基线 |
+| :--- | :--- | :--- | :--- |
+| **V0.1** | 已完成 | 初代 MVP：GitHub 多框架抓取（HyperFrames / Remotion）、结构化参数抽取、本地 JSON 存储与暗黑展示站 | `e5f5f1f` ~ `c1ba158` |
+| **V0.2** | 已完成 | 参考 motionface.cc 改版暖纸白 + 酸橙绿画廊视觉、5 大创作者场景分类、可播放 Hero 流程图与卡片快捷菜单 | `b4e63f9` ~ `73661d4` |
+| **V0.3** | 已完成 | 交互式 Remix 工作台（Diff 成品 Prompt，0 占位符）、侧滑预览抽屉、行优先瀑布流、URL 筛选、Logo 过滤与三步收录向导 | [v0.3-ui-audit-and-redesign.md](./v0.3-ui-audit-and-redesign.md) (`288e8b1` ~ `53de3b9`) |
+| **V1.0** | 设计定稿（待实施） | 建立独立产品形态：左侧可折叠抽屉导航（首页/广场/制作/我的）、可配置颜色主题、Python FastAPI 后端、RBAC 权限后台管理（内容审核编辑 / 用户管理 / 采集管理） | [v1.0-architecture-and-ui-design.md](./v1.0-architecture-and-ui-design.md) |
