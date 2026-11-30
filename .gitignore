@@ -21,3 +21,13 @@ renders/
 npm-debug.log*
 .DS_Store
 Thumbs.db
+
+# Python FastAPI 后端隔离环境与运行数据库
+backend/.venv/
+backend/__pycache__/
+backend/**/__pycache__/
+*.pyc
+backend/data/*.db
+backend/data/*.db-journal
+backend/data/.jwt_secret
+backend/.env
