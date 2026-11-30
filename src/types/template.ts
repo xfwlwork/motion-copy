@@ -5,6 +5,16 @@ export type MotionFramework =
   | "threejs"
   | "web-animation";
 
+export const MOTION_CATEGORIES = [
+  "文字排版",
+  "信息图解",
+  "界面演示",
+  "场景叙事",
+  "背景特效",
+] as const;
+
+export type MotionCategory = (typeof MOTION_CATEGORIES)[number];
+
 export type MediaStatus = "ready" | "external_only" | "pending_render";
 
 export type MediaKind = "video" | "gif" | "image" | "none";

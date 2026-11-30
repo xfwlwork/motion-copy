@@ -31,45 +31,58 @@ function inferCategoriesAndStyles(input: SummaryInput): {
   categories: string[];
   styleTags: string[];
 } {
-  const corpus = [
+  const titleAndDesc = [
     input.snapshot.repo.full_name,
     input.snapshot.repo.description ?? "",
     (input.snapshot.repo.topics ?? []).join(" "),
     input.creativeIntent ?? "",
-    input.snapshot.files["README.md"]?.slice(0, 1500) ?? "",
   ]
     .join(" ")
     .toLowerCase();
 
+  const fullCorpus = `${titleAndDesc} ${(input.snapshot.files["README.md"] ?? "").slice(0, 1400).toLowerCase()}`;
+
   const categories = new Set<string>();
   const styleTags = new Set<string>();
 
-  if (/pop-?up|立体书|story|explainer|叙事|口播/.test(corpus)) categories.add("叙事插片");
-  if (/caption|subtitle|srt|tiktok|字幕|typography|kinetic/.test(corpus)) categories.add("动态字幕/排版");
-  if (/chart|graph|data|bar|pie|metric|可视化|图表/.test(corpus)) categories.add("数据可视化");
-  if (/product|saas|launch|demo|showcase|ui|产品/.test(corpus)) categories.add("产品演示");
-  if (/logo|intro|brand|片头/.test(corpus)) categories.add("品牌片头");
-  if (/code|terminal|snippet|代码/.test(corpus)) categories.add("代码演示");
-  if (/audiogram|podcast|music|waveform|audio|音频/.test(corpus)) categories.add("音频可视化");
-  if (/3d|three\.?js|webgl|canvas|fiber/.test(corpus)) categories.add("3D / WebGL");
-  if (/template|starter|collection|components|合集/.test(corpus)) categories.add("组件模板库");
-
-  if (categories.size === 0) {
-    categories.add("通用动效模板");
+  // 按创作者心智收敛至 5 大标准类目：文字排版 / 信息图解 / 界面演示 / 场景叙事 / 背景特效
+  if (/pop-?up|立体书|story|叙事|试片|短片|stop-?motion|定格|jinghong|惊鸿/.test(titleAndDesc)) {
+    categories.add("场景叙事");
+  }
+  if (/code-?hike|terminal|editor|saas|ui|interface|product|showcase|demo|app|界面|代码/.test(titleAndDesc)) {
+    categories.add("界面演示");
+  }
+  if (/tiktok|caption|subtitle|srt|audiogram|typography|kinetic|字幕|文字|排版|播客/.test(titleAndDesc)) {
+    categories.add("文字排版");
+  }
+  if (/chart|graph|data|bar|pie|metric|diagram|infographic|可视化|图表|templates/.test(titleAndDesc)) {
+    categories.add("信息图解");
+  }
+  if (/shader|particle|glsl|background|effect|webgl|fisheye|粒子|特效|氛围/.test(fullCorpus)) {
+    categories.add("背景特效");
   }
 
-  if (/stop-?motion|定格|handmade|paper|纸艺|手工/.test(corpus)) styleTags.add("定格纸艺");
-  if (/minimal|clean|极简/.test(corpus)) styleTags.add("极简");
-  if (/dark|neon|cyber/.test(corpus)) styleTags.add("暗黑科技");
-  if (/three\.?js|3d/.test(corpus)) styleTags.add("立体 3D");
-  if (/gsap|spring|smooth/.test(corpus)) styleTags.add("丝滑缓动");
-  if (/caption|subtitle/.test(corpus)) styleTags.add("字幕烧录");
+  // 若标题与简介未命中，再回退全量 README 匹配
+  if (categories.size === 0) {
+    if (/caption|subtitle|typography|text/.test(fullCorpus)) categories.add("文字排版");
+    else if (/chart|data|graph|metric/.test(fullCorpus)) categories.add("信息图解");
+    else if (/ui|code|screen|product|demo/.test(fullCorpus)) categories.add("界面演示");
+    else if (/story|scene|video|book/.test(fullCorpus)) categories.add("场景叙事");
+    else categories.add("背景特效");
+  }
+
+  if (/stop-?motion|定格|handmade|paper|纸艺|手工/.test(fullCorpus)) styleTags.add("定格纸艺");
+  if (/minimal|clean|极简/.test(fullCorpus)) styleTags.add("极简");
+  if (/dark|neon|cyber/.test(fullCorpus)) styleTags.add("暗黑科技");
+  if (/three\.?js|3d/.test(fullCorpus)) styleTags.add("立体 3D");
+  if (/gsap|spring|smooth/.test(fullCorpus)) styleTags.add("丝滑缓动");
+  if (/caption|subtitle/.test(fullCorpus)) styleTags.add("字幕烧录");
   if (input.framework === "hyperframes") styleTags.add("HyperFrames");
   if (input.framework === "remotion") styleTags.add("Remotion");
 
   return {
-    categories: Array.from(categories).slice(0, 4),
-    styleTags: Array.from(styleTags).slice(0, 5),
+    categories: Array.from(categories).slice(0, 2),
+    styleTags: Array.from(styleTags).slice(0, 4),
   };
 }
 
@@ -192,7 +205,7 @@ export async function summarizeTemplate(
           {
             role: "system",
             content:
-              "你是 MotionCopy 动效模板库的编辑助手。根据开源动效项目的结构化元数据，输出严格的 JSON：{\"title\":\"12-24字简体中文吸睛标题\",\"summary\":\"40-90字简体中文卖点与适用场景总结\",\"categories\":[\"1-3个场景标签\"],\"styleTags\":[\"2-4个视觉风格标签\"]}。",
+              "你是 MotionCopy 动效模板库的编辑助手。根据开源动效项目的结构化元数据，输出严格的 JSON：{\"title\":\"12-24字简体中文吸睛标题\",\"summary\":\"40-90字简体中文卖点与适用场景总结\",\"categories\":[\"从 文字排版、信息图解、界面演示、场景叙事、背景特效 中选1-2个\"],\"styleTags\":[\"2-4个视觉风格标签\"]}。",
           },
           {
             role: "user",
