@@ -298,56 +298,73 @@ async def admin_run_crawl(
     db.refresh(job)
 
     logs: list[str] = []
-    repo_targets: list[tuple[str, bool]] = []  # (repo_input, auto_publish)
+    # (repo_input, auto_publish, is_seed)
+    repo_targets: list[tuple[str, bool, bool]] = []
 
     try:
         if payload.mode == "single":
             if not payload.repo_url or not payload.repo_url.strip():
                 raise ValueError("单仓采集必须填写 GitHub 仓库地址")
-            repo_targets.append((payload.repo_url.strip(), payload.auto_publish))
+            repo_targets.append((payload.repo_url.strip(), payload.auto_publish, True))
         else:
             rules = (
                 db.query(CrawlerRule)
                 .filter(CrawlerRule.enabled == True)  # noqa: E712
+                .order_by(CrawlerRule.rule_type.asc(), CrawlerRule.id.asc())
                 .all()
             )
             seen: set[str] = set()
+            # 优先加入种子仓库，再通过搜索规则发现新仓库
             for r in rules:
                 if len(repo_targets) >= payload.limit:
                     break
                 if r.rule_type == "seed_repo":
-                    if r.value not in seen:
-                        seen.add(r.value)
-                        repo_targets.append((r.value, r.auto_publish or payload.auto_publish))
-                elif r.rule_type == "search_query":
-                    found = await search_github_repos(r.value, per_page=4)
+                    key = r.value.lower()
+                    if key not in seen:
+                        seen.add(key)
+                        repo_targets.append((r.value, r.auto_publish or payload.auto_publish, True))
+            for r in rules:
+                if len(repo_targets) >= payload.limit:
+                    break
+                if r.rule_type == "search_query":
+                    found = await search_github_repos(r.value, per_page=10, sort="stars")
                     logs.append(f"[Search] {r.value} -> {len(found)} 个候选仓库")
                     for full_name in found:
                         if len(repo_targets) >= payload.limit:
                             break
-                        if full_name not in seen:
-                            seen.add(full_name)
-                            repo_targets.append((full_name, r.auto_publish or payload.auto_publish))
+                        key = full_name.lower()
+                        if key not in seen:
+                            seen.add(key)
+                            repo_targets.append(
+                                (full_name, r.auto_publish or payload.auto_publish, False)
+                            )
 
         job.total_found = len(repo_targets)
         created = 0
         updated = 0
         failed = 0
 
-        for repo_input, auto_pub in repo_targets:
+        for repo_input, auto_pub, is_seed in repo_targets:
             try:
-                data = await crawl_github_repo(repo_input)
+                data = await crawl_github_repo(repo_input, require_qualified=not is_seed)
+                if data is None:
+                    logs.append(f"- 过滤非动效模板/引擎本体：{repo_input}")
+                    continue
                 existing = db.query(Template).filter(Template.slug == data["slug"]).first()
                 if existing:
                     apply_dict_to_template(existing, data)
                     updated += 1
-                    logs.append(f"✓ 更新：{data['repoFullName']} ({data['framework']}, status={existing.review_status})")
+                    logs.append(
+                        f"✓ 更新：{data['repoFullName']} ({data['framework']}, media={data['media'].get('status')}, status={existing.review_status})"
+                    )
                 else:
                     init_status = "published" if auto_pub else "pending"
                     new_tpl = apply_dict_to_template(Template(), data, review_status=init_status)
                     db.add(new_tpl)
                     created += 1
-                    logs.append(f"+ 新增：{data['repoFullName']} ({data['framework']}, status={init_status})")
+                    logs.append(
+                        f"+ 新增：{data['repoFullName']} ({data['framework']}, media={data['media'].get('status')}, status={init_status})"
+                    )
                 db.commit()
             except Exception as exc:
                 failed += 1

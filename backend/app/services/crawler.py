@@ -13,15 +13,26 @@ import httpx
 
 from ..config import settings
 
-USER_AGENT = "MotionCopy-FastAPI-Crawler/1.0"
-MAX_MEDIA_BYTES = 10 * 1024 * 1024
+USER_AGENT = "MotionCopy-FastAPI-Crawler/1.1"
+MAX_MEDIA_BYTES = 12 * 1024 * 1024
 
 BADGE_RE = re.compile(
     r"(shields\.io|badge|img\.shields|travis-ci|codecov|coveralls|favicon|logo-small|"
     r"avatar|star-history|buymeacoffee|vercel\.com/button|remotion-dev/logo|"
-    r"animated-logo-banner|brand-?logo|wordmark)",
+    r"animated-logo-banner|brand-?logo|wordmark|contributors-img|opencollective|"
+    r"ko-fi|patreon|discord\.com/api/guilds|twitter\.com|x\.com/)",
     re.I,
 )
+
+# 明确排除的引擎本体、非视觉工具、纯合集导航仓库
+EXCLUDED_REPOS = {
+    "heygen-com/hyperframes",
+    "remotion-dev/remotion",
+    "vibe-motion/sound",
+    "vibe-motion/jumping-clawd",
+    "pauloubirajara/motion-canvas-rs",
+    "bbylw/hyperframes-cn",
+}
 
 
 def _gh_headers() -> dict[str, str]:
@@ -69,56 +80,129 @@ def _probe_image_dimensions(buf: bytes, ext: str) -> tuple[int, int] | None:
                 w = 1 + (buf[24] | (buf[25] << 8) | (buf[26] << 16))
                 h = 1 + (buf[27] | (buf[28] << 8) | (buf[29] << 16))
                 return (w, h)
+        if ext in (".jpg", ".jpeg") and len(buf) >= 4:
+            offset = 2
+            while offset + 9 < len(buf):
+                if buf[offset] != 0xFF:
+                    break
+                marker = buf[offset + 1]
+                size = struct.unpack(">H", buf[offset + 2 : offset + 4])[0]
+                if marker in (0xC0, 0xC1, 0xC2, 0xC3):
+                    h, w = struct.unpack(">HH", buf[offset + 5 : offset + 9])
+                    return (w, h)
+                if size < 2:
+                    break
+                offset += 2 + size
     except Exception:
         return None
     return None
 
 
-def _detect_framework(paths: set[str], pkg_text: str) -> str:
+def _detect_framework(
+    paths_lower: set[str], pkg_text: str, readme_text: str
+) -> str:
     pkg_l = pkg_text.lower()
-    if "hyperframes.json" in paths or "hyperframes@" in pkg_l or '"hyperframes"' in pkg_l:
+    readme_l = readme_text[:2500].lower()
+
+    # 支持根目录与子目录中的 hyperframes.json 检测
+    if (
+        any(p == "hyperframes.json" or p.endswith("/hyperframes.json") for p in paths_lower)
+        or "hyperframes@" in pkg_l
+        or '"hyperframes"' in pkg_l
+        or "hyperframes.heygen.com" in readme_l
+    ):
         return "hyperframes"
     if (
-        "remotion.config.ts" in paths
-        or "remotion.config.js" in paths
+        any(
+            p.endswith("remotion.config.ts") or p.endswith("remotion.config.js")
+            for p in paths_lower
+        )
         or '"remotion"' in pkg_l
         or '"@remotion/' in pkg_l
     ):
         return "remotion"
-    if '"@motion-canvas/core"' in pkg_l or '"@motion-canvas/2d"' in pkg_l:
+    if (
+        '"@motion-canvas/core"' in pkg_l
+        or '"@motion-canvas/2d"' in pkg_l
+        or any(p.endswith("motion-canvas") or "motion-canvas" in p for p in paths_lower)
+    ):
         return "motion-canvas"
-    if '"three"' in pkg_l:
+    if '"three"' in pkg_l or any(p.endswith("three.module.js") for p in paths_lower):
         return "threejs"
     return "web-animation"
 
 
-def _infer_categories(full_name: str, desc: str, readme: str) -> tuple[list[str], list[str]]:
+def is_qualified_motion_repo(full_name: str, framework: str, language: str | None) -> bool:
+    """批量自动采集时的质量准入过滤：剔除引擎本体、awesome 列表、个人主页与非动效仓库"""
+    lower = full_name.lower()
+    if lower in EXCLUDED_REPOS:
+        return False
+    if re.search(r"(^|/)(awesome-|dotfiles)", lower):
+        return False
+    parts = lower.split("/")
+    if len(parts) == 2 and parts[0] == parts[1]:
+        return False
+    if language and language.lower() in {"rust", "go", "c", "c++", "java", "c#"}:
+        return False
+    return framework in {"hyperframes", "remotion", "motion-canvas", "threejs"}
+
+
+def _infer_categories(
+    full_name: str, desc: str, readme: str, framework: str
+) -> tuple[list[str], list[str]]:
     head = f"{full_name} {desc}".lower()
-    corpus = f"{head} {readme[:1400].lower()}"
+    corpus = f"{head} {readme[:1600].lower()}"
     cats: list[str] = []
     tags: list[str] = []
 
-    if re.search(r"pop-?up|立体书|story|叙事|试片|短片|stop-?motion|定格|惊鸿", head):
+    if re.search(
+        r"pop-?up|立体书|story|叙事|试片|短片|stop-?motion|定格|惊鸿|pixel-?diary|explainer|launch-?video|hoverslam|film|videos",
+        head,
+    ):
         cats.append("场景叙事")
-    if re.search(r"code-?hike|terminal|editor|saas|ui|interface|product|showcase|demo|app|界面|代码", head):
+    if re.search(
+        r"code-?hike|terminal|editor|saas|ui|interface|product|showcase|demo|website-to|card-to-video|shotcraft|talkcraft|remocn|界面|代码",
+        head,
+    ):
         cats.append("界面演示")
-    if re.search(r"tiktok|caption|subtitle|srt|audiogram|typography|kinetic|字幕|文字|排版|播客", head):
+    if re.search(
+        r"tiktok|caption|subtitle|srt|audiogram|podcast|typewriter|typography|kinetic|字幕|文字|排版|播客|口播",
+        head,
+    ):
         cats.append("文字排版")
-    if re.search(r"chart|graph|data|bar|pie|metric|diagram|infographic|可视化|图表", head):
+    if re.search(
+        r"chart|graph|graphing|data|bar|pie|metric|diagram|infographic|可视化|图表|stat",
+        head,
+    ):
         cats.append("信息图解")
-    if re.search(r"shader|particle|glsl|background|effect|webgl|粒子|特效", corpus):
+    if re.search(
+        r"shader|particle|glsl|background|effect|webgl|three|3d|physics|仿真|粒子|特效|氛围",
+        head,
+    ):
         cats.append("背景特效")
 
     if not cats:
-        cats.append("界面演示" if "demo" in corpus else "场景叙事")
+        if re.search(r"caption|subtitle|typography", corpus):
+            cats.append("文字排版")
+        elif re.search(r"chart|graph|data", corpus):
+            cats.append("信息图解")
+        elif re.search(r"3d|three\.?js|shader|effect", corpus):
+            cats.append("背景特效")
+        elif re.search(r"demo|ui|saas|component", corpus):
+            cats.append("界面演示")
+        else:
+            cats.append("场景叙事")
 
     if re.search(r"stop-?motion|定格|paper|纸艺", corpus):
         tags.append("定格纸艺")
-    if re.search(r"three\.?js|3d", corpus):
+    if re.search(r"three\.?js|3d|webgl", corpus):
         tags.append("立体 3D")
-    if re.search(r"caption|subtitle", corpus):
+    if re.search(r"caption|subtitle|srt", corpus):
         tags.append("字幕烧录")
-    return cats[:2], tags[:4]
+    if re.search(r"gsap|spring", corpus):
+        tags.append("丝滑缓动")
+    tags.append(framework)
+    return cats[:2], list(dict.fromkeys(tags))[:4]
 
 
 def _extract_hyperframes(files: dict[str, str], tree_paths: list[str]) -> dict[str, Any]:
@@ -176,7 +260,7 @@ def _extract_hyperframes(files: dict[str, str], tree_paths: list[str]) -> dict[s
     audio_files = [p for p in tree_paths if re.search(r"\.(wav|mp3|ogg|m4a)$", p, re.I)]
     custom_fonts = [p for p in tree_paths if re.search(r"\.(woff2?|ttf|otf)$", p, re.I)]
     tech = ["HyperFrames"]
-    if re.search(r"three", index_html, re.I):
+    if re.search(r"three", index_html, re.I) or any("three" in p.lower() for p in tree_paths):
         tech.append("Three.js")
     if re.search(r"gsap", index_html, re.I):
         tech.append("GSAP")
@@ -201,6 +285,8 @@ def _extract_hyperframes(files: dict[str, str], tree_paths: list[str]) -> dict[s
 
 def _extract_remotion(files: dict[str, str], tree_paths: list[str]) -> dict[str, Any]:
     compositions: list[dict[str, Any]] = []
+    variables: list[dict[str, Any]] = []
+
     for path, content in files.items():
         if not re.search(r"(Root|Video)\.(tsx|jsx|ts|js)$", path, re.I):
             continue
@@ -225,19 +311,46 @@ def _extract_remotion(files: dict[str, str], tree_paths: list[str]) -> dict[str,
                     "durationSec": round(frames / fps, 1) if fps and frames else None,
                 }
             )
+        if not variables:
+            pm = re.search(r"defaultProps\s*=\s*\{\{([\s\S]*?)\}\}", content)
+            if pm:
+                for line_m in re.finditer(r"^\s*([A-Za-z0-9_]+)\s*:\s*([^,\n]+)", pm.group(1), re.M):
+                    k = line_m.group(1)
+                    raw_v = line_m.group(2).strip()
+                    vtype = "string"
+                    dval: Any = raw_v.strip("\"'`")
+                    if raw_v in ("true", "false"):
+                        vtype = "boolean"
+                        dval = raw_v == "true"
+                    elif re.match(r"^-?\d+(\.\d+)?$", raw_v):
+                        vtype = "number"
+                        dval = float(raw_v) if "." in raw_v else int(raw_v)
+                    elif re.match(r"^[\"'`]#[0-9a-fA-F]{3,8}[\"'`]$", raw_v):
+                        vtype = "color"
+                    variables.append({"id": k, "type": vtype, "label": k, "defaultValue": dval})
+
     first = compositions[0] if compositions else None
     audio_files = [p for p in tree_paths if re.search(r"\.(wav|mp3|ogg|m4a)$", p, re.I)]
     custom_fonts = [p for p in tree_paths if re.search(r"\.(woff2?|ttf|otf)$", p, re.I)]
+    tech = ["Remotion", "React"]
+    pkg_l = files.get("package.json", "").lower()
+    if "tailwindcss" in pkg_l:
+        tech.append("Tailwind CSS")
+    if "three" in pkg_l:
+        tech.append("Three.js")
+    if "zod" in pkg_l:
+        tech.append("Zod")
+
     return {
         "width": first["width"] if first else None,
         "height": first["height"] if first else None,
         "durationSec": first["durationSec"] if first else None,
         "fps": first["fps"] if first else None,
         "creativeIntent": None,
-        "variables": [],
-        "compositions": compositions,
-        "techStack": ["Remotion", "React"],
-        "hasCaptions": any("caption" in p.lower() for p in tree_paths),
+        "variables": variables[:16],
+        "compositions": compositions[:12],
+        "techStack": tech,
+        "hasCaptions": any("caption" in p.lower() or "subtitle" in p.lower() for p in tree_paths),
         "hasAudio": len(audio_files) > 0,
         "audioFiles": audio_files,
         "customFonts": custom_fonts,
@@ -265,6 +378,7 @@ async def _capture_media(
     full_name: str,
     branch: str,
     readme: str,
+    releases: list[dict[str, Any]],
     tree_paths: list[str],
     render_command: str | None,
 ) -> dict[str, Any]:
@@ -278,44 +392,69 @@ async def _capture_media(
         seen.add(resolved)
         candidates.append((prio, resolved))
 
+    # 1. README 视频标签与 GitHub user-attachments 视频
     for m in re.finditer(r'<(?:video|source)\b[^>]*\bsrc=["\']([^"\']+)["\']', readme, re.I):
         push(m.group(1), 100)
     for m in re.finditer(r"https?://github\.com/user-attachments/assets/[A-Za-z0-9-]+", readme, re.I):
-        push(m.group(0), 95)
-    for m in re.finditer(r"!\[[^\]]*\]\(([^)\s]+)", readme):
-        push(m.group(1), 70 if m.group(1).lower().endswith(".gif") else 45)
+        push(m.group(0), 96)
+
+    # 2. Releases 附件中的 mp4 / webm / gif
+    for rel in releases:
+        for asset in rel.get("assets", []) or []:
+            aname = str(asset.get("name", ""))
+            if re.search(r"\.(mp4|webm|gif)$", aname, re.I):
+                push(str(asset.get("browser_download_url", "")), 92 if not aname.lower().endswith(".gif") else 84)
+
+    # 3. 仓库文件树中的 demo/preview 视频或封面图
     for p in tree_paths:
         if re.search(r"\.(mp4|webm|gif)$", p, re.I):
-            push(p, 85 if re.search(r"(demo|preview|example|render)", p, re.I) else 65)
+            push(p, 88 if re.search(r"(demo|preview|example|render|output|showcase)", p, re.I) else 68)
+        elif re.search(r"(demo|preview|promo|screenshot|cover|thumbnail).*\.(png|webp|jpg|jpeg)$", p, re.I):
+            push(p, 60)
+
+    # 4. README Markdown 图片与 HTML <img src="...">
+    for m in re.finditer(r"!\[[^\]]*\]\(([^)\s]+)", readme):
+        push(m.group(1), 76 if m.group(1).lower().endswith(".gif") else 52)
+    for m in re.finditer(r'<img\b[^>]*\bsrc=["\']([^"\']+)["\']', readme, re.I):
+        push(m.group(1), 74 if m.group(1).lower().endswith(".gif") else 48)
 
     candidates.sort(key=lambda x: x[0], reverse=True)
     settings.PUBLIC_MEDIA_DIR.mkdir(parents=True, exist_ok=True)
 
-    for _, url in candidates[:5]:
+    for _, url in candidates[:6]:
         try:
             resp = await client.get(url, follow_redirects=True, timeout=20.0)
             if resp.status_code != 200:
                 continue
             ct = resp.headers.get("content-type", "").lower()
             ext_kind: tuple[str, str] | None = None
-            if "video/mp4" in ct or url.lower().split("?")[0].endswith(".mp4"):
+            clean_url = url.lower().split("?")[0]
+            if "video/mp4" in ct or clean_url.endswith(".mp4"):
                 ext_kind = (".mp4", "video")
-            elif "video/webm" in ct or url.lower().split("?")[0].endswith(".webm"):
+            elif "video/webm" in ct or clean_url.endswith(".webm"):
                 ext_kind = (".webm", "video")
-            elif "image/gif" in ct or url.lower().split("?")[0].endswith(".gif"):
+            elif "image/gif" in ct or clean_url.endswith(".gif"):
                 ext_kind = (".gif", "gif")
-            elif "image/webp" in ct or url.lower().split("?")[0].endswith(".webp"):
+            elif "image/webp" in ct or clean_url.endswith(".webp"):
                 ext_kind = (".webp", "image")
-            elif "image/png" in ct or url.lower().split("?")[0].endswith(".png"):
+            elif "image/png" in ct or clean_url.endswith(".png"):
                 ext_kind = (".png", "image")
-            elif "image/jpeg" in ct or re.search(r"\.jpe?g$", url.lower().split("?")[0]):
+            elif "image/jpeg" in ct or re.search(r"\.jpe?g$", clean_url):
                 ext_kind = (".jpg", "image")
 
             if not ext_kind:
                 continue
             buf = resp.content
-            if len(buf) < 2048 or len(buf) > MAX_MEDIA_BYTES:
+            if len(buf) < 2048:
                 continue
+            if len(buf) > MAX_MEDIA_BYTES:
+                return {
+                    "status": "external_only",
+                    "kind": ext_kind[1],
+                    "sourceUrl": url,
+                    "renderCommand": render_command,
+                    "note": "源预览文件超过 12MB，保留远程直链播放。",
+                }
 
             ext, kind = ext_kind
             fname = f"{slug}{ext}"
@@ -342,7 +481,9 @@ async def _capture_media(
     }
 
 
-async def crawl_github_repo(repo_input: str) -> dict[str, Any]:
+async def crawl_github_repo(
+    repo_input: str, *, require_qualified: bool = False
+) -> dict[str, Any] | None:
     owner, name = parse_repo_input(repo_input)
     full_name = f"{owner}/{name}"
 
@@ -360,6 +501,19 @@ async def crawl_github_repo(repo_input: str) -> dict[str, Any]:
         tree_paths = [e["path"] for e in tree_items if e.get("type") == "blob"]
         path_set_lower = {p.lower() for p in tree_paths}
 
+        # 仅当仓库内未直接发现视频/封面文件时才查 releases，节省 GitHub 核心 API 限额
+        has_local_media = any(
+            re.search(r"\.(mp4|webm|gif)$", p, re.I) for p in tree_paths
+        )
+        releases: list[dict[str, Any]] = []
+        if not has_local_media:
+            rel_res = await client.get(
+                f"https://api.github.com/repos/{full_name}/releases",
+                params={"per_page": 2},
+            )
+            if rel_res.status_code == 200 and isinstance(rel_res.json(), list):
+                releases = rel_res.json()
+
         wanted = [
             "README.md",
             "readme.md",
@@ -369,7 +523,15 @@ async def crawl_github_repo(repo_input: str) -> dict[str, Any]:
             "index.html",
             "src/Root.tsx",
             "src/Video.tsx",
+            "remotion/Root.tsx",
+            "src/remotion/Root.tsx",
         ]
+        # 补充最多 1 个子目录中的 index.html 或 Root.tsx
+        for p in tree_paths:
+            if p not in wanted and re.search(r"(^|/)(Root|Video)\.(tsx|jsx)$", p):
+                wanted.append(p)
+                break
+
         files: dict[str, str] = {}
         for fp in wanted:
             if fp in tree_paths:
@@ -379,12 +541,22 @@ async def crawl_github_repo(repo_input: str) -> dict[str, Any]:
                 if r.status_code == 200:
                     files[fp] = r.text
 
-        framework = _detect_framework(path_set_lower, files.get("package.json", ""))
+        readme = files.get("README.md") or files.get("readme.md") or ""
+        framework = _detect_framework(path_set_lower, files.get("package.json", ""), readme)
+
+        if require_qualified and not is_qualified_motion_repo(
+            repo["full_name"], framework, repo.get("language")
+        ):
+            return None
+
         if framework == "hyperframes":
             ext_data = _extract_hyperframes(files, tree_paths)
         elif framework == "remotion":
             ext_data = _extract_remotion(files, tree_paths)
         else:
+            tech = [framework]
+            if repo.get("language") and repo["language"] not in tech:
+                tech.append(repo["language"])
             ext_data = {
                 "width": None,
                 "height": None,
@@ -393,7 +565,7 @@ async def crawl_github_repo(repo_input: str) -> dict[str, Any]:
                 "creativeIntent": None,
                 "variables": [],
                 "compositions": [],
-                "techStack": [repo.get("language")] if repo.get("language") else [],
+                "techStack": tech,
                 "hasCaptions": False,
                 "hasAudio": False,
                 "audioFiles": [],
@@ -403,18 +575,32 @@ async def crawl_github_repo(repo_input: str) -> dict[str, Any]:
             }
 
         slug = to_slug(full_name)
-        readme = files.get("README.md") or files.get("readme.md") or ""
-        categories, style_tags = _infer_categories(full_name, repo.get("description") or "", readme)
+        categories, style_tags = _infer_categories(
+            full_name, repo.get("description") or "", readme, framework
+        )
         media = await _capture_media(
-            client, slug, full_name, branch, readme, tree_paths, ext_data.get("renderCommand")
+            client,
+            slug,
+            full_name,
+            branch,
+            readme,
+            releases,
+            tree_paths,
+            ext_data.get("renderCommand"),
         )
 
         h1 = re.search(r"^#\s+(.+)$", readme, re.M)
         raw_title = h1.group(1).strip() if h1 else repo["name"]
-        if re.match(r"^remotion video$", raw_title, re.I):
-            raw_title = repo["name"].replace("-", " ").title()
+        raw_title = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", raw_title)
+        raw_title = re.sub(r"<[^>]+>", "", raw_title).strip()
+        if not raw_title or re.match(r"^remotion video$", raw_title, re.I) or len(raw_title) < 3:
+            raw_title = repo["name"].replace("-", " ").replace("_", " ").title()
 
-        summary = ext_data.get("creativeIntent") or repo.get("description") or f"基于 {framework} 的开源动效模板。"
+        summary = (
+            ext_data.get("creativeIntent")
+            or repo.get("description")
+            or f"基于 {framework} 构建的开源代码化动效模板。"
+        )
         lic = (repo.get("license") or {}).get("spdx_id")
         if lic == "NOASSERTION":
             lic = None
@@ -469,11 +655,13 @@ async def crawl_github_repo(repo_input: str) -> dict[str, Any]:
         }
 
 
-async def search_github_repos(query: str, per_page: int = 5) -> list[str]:
+async def search_github_repos(
+    query: str, per_page: int = 10, sort: str = "stars"
+) -> list[str]:
     async with httpx.AsyncClient(headers=_gh_headers(), timeout=20.0) as client:
         res = await client.get(
             "https://api.github.com/search/repositories",
-            params={"q": query, "sort": "updated", "order": "desc", "per_page": per_page},
+            params={"q": query, "sort": sort, "order": "desc", "per_page": per_page},
         )
         if res.status_code != 200:
             return []

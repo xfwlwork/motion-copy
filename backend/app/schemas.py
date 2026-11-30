@@ -109,7 +109,7 @@ class CrawlRunRequest(BaseModel):
     mode: Literal["single", "batch"] = "single"
     repo_url: str | None = None
     auto_publish: bool = False
-    limit: int = Field(default=6, ge=1, le=20)
+    limit: int = Field(default=18, ge=1, le=50)
 
 
 class CrawlJobOut(BaseModel):

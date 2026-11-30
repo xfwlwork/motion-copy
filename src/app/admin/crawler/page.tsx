@@ -16,9 +16,11 @@ export default function AdminCrawlerPage() {
   const [rules, setRules] = useState<CrawlerRuleRecord[]>([]);
   const [jobs, setJobs] = useState<CrawlJobRecord[]>([]);
 
-  // 单仓抓取
+  // 单仓与批量抓取参数
   const [singleRepo, setSingleRepo] = useState("");
   const [singleAutoPublish, setSingleAutoPublish] = useState(false);
+  const [batchLimit, setBatchLimit] = useState(20);
+  const [batchAutoPublish, setBatchAutoPublish] = useState(false);
   const [running, setRunning] = useState(false);
 
   // 新增规则
@@ -56,8 +58,8 @@ export default function AdminCrawlerPage() {
         body: JSON.stringify({
           mode,
           repo_url: mode === "single" ? singleRepo.trim() : undefined,
-          auto_publish: singleAutoPublish,
-          limit: 6,
+          auto_publish: mode === "single" ? singleAutoPublish : batchAutoPublish,
+          limit: batchLimit,
         }),
       });
       showToast(
@@ -155,11 +157,32 @@ export default function AdminCrawlerPage() {
         </div>
 
         <div className="flex flex-col justify-between rounded-3xl border border-[var(--mc-border)] bg-[var(--mc-surface)] p-5 lg:col-span-4">
-          <div>
+          <div className="space-y-2.5">
             <h2 className="text-sm font-bold">批量规则同步</h2>
-            <p className="mt-1 text-xs text-[var(--mc-ink-muted)]">
-              按下方启用的种子仓库与 GitHub 搜索词批量抓取最新开源模板。
+            <p className="text-xs text-[var(--mc-ink-muted)]">
+              按启用的种子仓库与 GitHub 搜索词批量发现并抽取最新开源动效。
             </p>
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-[var(--mc-ink-muted)]">单次最多采集数量</span>
+              <span className="font-mono font-bold">{batchLimit} 个</span>
+            </div>
+            <input
+              type="range"
+              min={6}
+              max={40}
+              step={2}
+              value={batchLimit}
+              onChange={(e) => setBatchLimit(Number(e.target.value))}
+              className="mc-slider w-full"
+            />
+            <label className="inline-flex cursor-pointer items-center gap-2 text-[11px] text-[var(--mc-ink-muted)]">
+              <input
+                type="checkbox"
+                checked={batchAutoPublish}
+                onChange={(e) => setBatchAutoPublish(e.target.checked)}
+              />
+              本次批量结果直接上架（默认进待审核）
+            </label>
           </div>
           <button
             type="button"
@@ -172,7 +195,7 @@ export default function AdminCrawlerPage() {
             ) : (
               <RefreshCw className="h-3.5 w-3.5" />
             )}
-            立即执行一次全量规则采集
+            立即执行批量规则采集
           </button>
         </div>
       </section>

@@ -33,39 +33,51 @@ def _seed_initial_data(db: Session) -> None:
             db.rollback()
             print(f"[MotionCopy] 迁移 templates.json 失败：{exc}")
 
-    # 2. 初始化默认采集规则（幂等）
-    if db.query(CrawlerRule).count() == 0:
-        default_rules = [
-            CrawlerRule(
-                rule_type="seed_repo",
-                value="nolangz/popup-book-constraints",
-                enabled=True,
-                auto_publish=True,
-                note="核心示例：HyperFrames 立体书定格动效",
-            ),
-            CrawlerRule(
-                rule_type="seed_repo",
-                value="remotion-dev/template-tiktok",
-                enabled=True,
-                auto_publish=False,
-                note="Remotion 官方竖屏字幕模板",
-            ),
-            CrawlerRule(
-                rule_type="search_query",
-                value='"hyperframes.heygen.com" in:readme',
-                enabled=True,
-                auto_publish=False,
-                note="自动发现社区 HyperFrames 开源作品（默认进入待审核）",
-            ),
-            CrawlerRule(
-                rule_type="search_query",
-                value="topic:remotion template OR animation stars:>20",
-                enabled=True,
-                auto_publish=False,
-                note="自动发现高星 Remotion 开源模板",
-            ),
-        ]
-        db.add_all(default_rules)
+    # 2. 幂等补齐经实测验证的高质量采集规则（涵盖 HyperFrames / Vibe Motion / Remotion / Motion Canvas）
+    curated_rules = [
+        # ---- 精选种子仓库（Seed Repos） ----
+        ("seed_repo", "nolangz/popup-book-constraints", True, True, "HyperFrames 立体书定格动效（6 项可调定格参数）"),
+        ("seed_repo", "heygen-com/hyperframes-launch-video", True, False, "HyperFrames 官方发布宣传片作品"),
+        ("seed_repo", "heygen-com/website-to-hyperframes-demo", True, False, "网站内容自动转 HyperFrames 动效 Demo"),
+        ("seed_repo", "garycaogan/gary-pixel-diary", True, False, "像素角色 + 对话框爆款视频 HyperFrames 复刻"),
+        ("seed_repo", "doublesq97-ui/su-card-to-video", True, False, "HTML/CSS 卡片转视频（HyperFrames + GSAP）"),
+        ("seed_repo", "vibe-motion/hoverslam", True, False, "物理软体仿真 + 着陆实验动效（Vibe Motion）"),
+        ("seed_repo", "vibe-motion/remotion-code-motion-explainer", True, False, "连续镜头代码解说动效（Remotion）"),
+        ("seed_repo", "Remocn/remocn", True, False, "Remotion 生产级动画/转场/背景组件库"),
+        ("seed_repo", "remotion-dev/template-tiktok", True, True, "Remotion 官方竖屏逐字高亮字幕模板"),
+        ("seed_repo", "remotion-dev/template-three", True, False, "Remotion + React Three Fiber 3D 动效模板"),
+        ("seed_repo", "remotion-dev/template-prompt-to-motion-graphics-saas", True, False, "Prompt 生成 SaaS MG 动效模板"),
+        ("seed_repo", "BretHudson/animation-practice", True, False, "Motion Canvas 开源动效作品集"),
+        ("seed_repo", "danferns/motion-canvas-typewriter", True, False, "Motion Canvas 打字机动态排版组件"),
+        # ---- 经实测零语法噪声的 GitHub 搜索规则 ----
+        ("search_query", '"hyperframes.heygen.com" in:readme -repo:heygen-com/hyperframes', True, False, "发现社区 HyperFrames 开源作品（360+ 候选）"),
+        ("search_query", "org:vibe-motion", True, False, "同步 Vibe Motion 社区官方动效与工作流仓库"),
+        ("search_query", "org:remotion-dev template", True, False, "同步 Remotion 官方全系列动效模板"),
+        ("search_query", "topic:remotion stars:>15", True, False, "发现高星 Remotion 动效与宣传片项目"),
+        ("search_query", "topic:motion-canvas stars:>5", True, False, "发现开源 Motion Canvas 动效与图表组件"),
+    ]
+    existing_values = {r.value for r in db.query(CrawlerRule).all()}
+    added_any = False
+    for rtype, val, enabled, auto_pub, note in curated_rules:
+        if val not in existing_values:
+            db.add(
+                CrawlerRule(
+                    rule_type=rtype,
+                    value=val,
+                    enabled=enabled,
+                    auto_publish=auto_pub,
+                    note=note,
+                )
+            )
+            added_any = True
+    # 清理早期宽泛或重复旧规则（如有）
+    legacy_old = db.query(CrawlerRule).filter(
+        CrawlerRule.value == "topic:remotion template OR animation stars:>20"
+    ).first()
+    if legacy_old:
+        legacy_old.enabled = False
+        added_any = True
+    if added_any:
         db.commit()
 
     # 3. 若显式配置了环境变量 SEED_ADMIN_PASSWORD，且尚无管理员，则初始化管理员
