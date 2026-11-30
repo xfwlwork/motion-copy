@@ -6,9 +6,22 @@
   --mc-surface: #ffffff;
   --mc-surface-muted: #efece6;
   --mc-ink: #181818;
-  --mc-ink-muted: #6b6860;
+  --mc-ink-muted: #6b6860; /* 对比度 >= 5:1，满足 WCAG AA */
   --mc-lime: #c5f038;
   --mc-border: #e5e1d8;
+
+  /* 5 大分类专属海报底色 Token */
+  --mc-cat-typography: #e8eed8;
+  --mc-cat-information: #e3ecf5;
+  --mc-cat-interface: #e7e3f6;
+  --mc-cat-story: #f3e9d8;
+  --mc-cat-effects: #dcf0eb;
+
+  /* 统一动效时长与缓动 */
+  --mc-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --mc-duration-fast: 150ms;
+  --mc-duration-base: 220ms;
+  --mc-duration-drawer: 320ms;
 }
 
 body {
@@ -23,7 +36,6 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-/* 酸橙绿荧光笔下划线高亮效果 */
 .lime-highlight {
   position: relative;
   display: inline-block;
@@ -42,7 +54,21 @@ body {
   z-index: -1;
 }
 
-/* 细滑块美化 */
+@keyframes mc-drawer-slide-in {
+  from {
+    transform: translateX(28px);
+    opacity: 0.6;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+.mc-drawer-enter {
+  animation: mc-drawer-slide-in var(--mc-duration-drawer) var(--mc-ease) both;
+}
+
 input[type="range"].mc-slider {
   -webkit-appearance: none;
   appearance: none;
