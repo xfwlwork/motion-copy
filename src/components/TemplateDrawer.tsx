@@ -135,11 +135,11 @@ export function TemplateDrawer({
       onClick={onClose}
     >
       <div
-        className="mc-drawer-enter flex h-full w-full max-w-[1060px] flex-col bg-[#F7F5F0] shadow-2xl"
+        className="mc-drawer-enter flex h-full w-full max-w-[1060px] flex-col bg-[var(--mc-bg)] text-[var(--mc-ink)] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* 抽屉顶部控制条 */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E5E1D8] bg-[#FCFBF8] px-5 py-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--mc-border)] bg-[var(--mc-surface)] px-5 py-3.5">
           <div className="flex items-center gap-2">
             <div className="inline-flex items-center rounded-full border border-[#DFDAD0] bg-white p-0.5">
               <button

@@ -131,10 +131,68 @@ export interface TemplateRecord {
   summarizedBy: "llm" | "rule";
   repoUpdatedAt: string;
   ingestedAt: string;
+  /** V1.0 后台审核与精选元数据 */
+  reviewStatus?: "pending" | "published" | "rejected";
+  reviewNote?: string | null;
+  isFeatured?: boolean;
+  reviewedBy?: string | null;
+  reviewedAt?: string | null;
 }
 
 export interface TemplateDatabase {
   version: number;
   updatedAt: string;
   items: TemplateRecord[];
+}
+
+export type UserRole = "admin" | "editor" | "user";
+
+export interface UserPublic {
+  id: number;
+  username: string;
+  email: string;
+  role: UserRole;
+  permissions: string[];
+  is_active: boolean;
+  theme_preset: string;
+  accent_color: string | null;
+  default_ai_tool: string;
+  created_at: string;
+  last_login_at: string | null;
+}
+
+export interface RemixDraftRecord {
+  id: number;
+  template_slug: string;
+  template_title: string;
+  name: string;
+  config: Record<string, unknown>;
+  generated_prompt: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CrawlerRuleRecord {
+  id: number;
+  rule_type: "seed_repo" | "search_query";
+  value: string;
+  enabled: boolean;
+  auto_publish: boolean;
+  note: string | null;
+  created_at: string;
+}
+
+export interface CrawlJobRecord {
+  id: number;
+  trigger_type: "single" | "batch";
+  target: string;
+  status: "running" | "success" | "failed";
+  total_found: number;
+  created_count: number;
+  updated_count: number;
+  failed_count: number;
+  log_text: string;
+  triggered_by: string;
+  started_at: string;
+  finished_at: string | null;
 }

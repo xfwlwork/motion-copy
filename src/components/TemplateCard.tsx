@@ -283,9 +283,9 @@ export function TemplateCard({
           </div>
         </button>
 
-        {/* 左上角酸橙绿标识 */}
+        {/* 左上角强调色标识 */}
         <div className="pointer-events-none absolute left-2.5 top-2.5">
-          <span className="inline-flex items-center gap-1 rounded-full bg-[#C5F038] px-2.5 py-0.5 text-[11px] font-semibold text-[#181818] shadow-xs">
+          <span className="inline-flex items-center gap-1 rounded-full bg-[var(--mc-accent)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--mc-accent-ink)] shadow-xs">
             <Code2 className="h-3 w-3" />
             开源可 Remix
           </span>
@@ -402,14 +402,14 @@ export function TemplateCard({
         <button
           type="button"
           onClick={() => onOpenDrawer(template.slug)}
-          className="block w-full cursor-pointer text-left text-[14px] font-semibold leading-snug text-[#181818] transition group-hover:underline group-hover:decoration-[#C5F038] group-hover:decoration-2 group-hover:underline-offset-2"
+          className="block w-full cursor-pointer text-left text-[14px] font-semibold leading-snug text-[var(--mc-ink)] transition group-hover:underline group-hover:decoration-[var(--mc-accent)] group-hover:decoration-2 group-hover:underline-offset-2"
         >
           <span className="line-clamp-1">
             {renderHighlightedText(template.title, highlightQuery)}
           </span>
         </button>
 
-        <p className="line-clamp-1 text-xs text-[#6B6860]">
+        <p className="line-clamp-1 text-xs text-[var(--mc-ink-muted)]">
           {renderHighlightedText(template.summary, highlightQuery)}
         </p>
 
@@ -417,7 +417,7 @@ export function TemplateCard({
           <button
             type="button"
             onClick={() => onSelectCategory?.(primaryCategory)}
-            className="cursor-pointer rounded-md bg-[#EFECE6] px-2 py-0.5 text-[11px] font-medium text-[#524F48] transition hover:bg-[#E4DFD4] hover:text-[#181818]"
+            className="cursor-pointer rounded-md bg-[var(--mc-surface-muted)] px-2 py-0.5 text-[11px] font-medium text-[var(--mc-ink-muted)] transition hover:text-[var(--mc-ink)]"
           >
             {primaryCategory}
           </button>
@@ -425,21 +425,21 @@ export function TemplateCard({
           <button
             type="button"
             onClick={() => onOpenDrawer(template.slug)}
-            className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-[#F2EFE8] px-2.5 py-0.5 text-[11px] font-semibold text-[#181818] transition hover:bg-[#C5F038]"
+            className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-[var(--mc-surface-muted)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--mc-ink)] transition hover:bg-[var(--mc-accent)] hover:text-[var(--mc-accent-ink)]"
           >
             <Sparkles className="h-3 w-3" />
             Remix
           </button>
         </div>
 
-        <div className="flex items-center justify-between pt-0.5 text-[11px] text-[#6B6860]">
+        <div className="flex items-center justify-between pt-0.5 text-[11px] text-[var(--mc-ink-muted)]">
           <a
             href={template.author.profileUrl || template.repoUrl}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex min-w-0 items-center gap-1.5 transition hover:text-[#181818]"
+            className="inline-flex min-w-0 items-center gap-1.5 transition hover:text-[var(--mc-ink)]"
           >
-            <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[#E5E1D8] text-[9px] font-bold text-[#181818]">
+            <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[var(--mc-surface-muted)] text-[9px] font-bold text-[var(--mc-ink)]">
               {authorInitial}
             </span>
             <span className="truncate">{template.author.login}</span>
@@ -447,14 +447,14 @@ export function TemplateCard({
 
           <div className="flex shrink-0 items-center gap-2.5 tabular-nums">
             <span className="inline-flex items-center gap-0.5" title="GitHub Stars">
-              <Star className="h-3 w-3 text-[#6B6860]" />
+              <Star className="h-3 w-3" />
               {template.stars}
             </span>
             <span
               className="inline-flex items-center gap-0.5"
               title="已自动抽取的结构化可调参数"
             >
-              <SlidersHorizontal className="h-3 w-3 text-[#6B6860]" />
+              <SlidersHorizontal className="h-3 w-3" />
               {template.variables.length}
             </span>
           </div>
