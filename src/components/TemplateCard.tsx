@@ -1,19 +1,27 @@
 "use client";
 
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
-  ArrowUpRight,
-  Clock,
-  Film,
-  Layers,
-  Scale,
+  Code2,
+  Copy,
+  ExternalLink,
+  Link2,
+  MoreHorizontal,
+  Play,
   SlidersHorizontal,
   Sparkles,
   Star,
 } from "lucide-react";
 import type { TemplateRecord } from "@/types/template";
 
-const FRAMEWORK_LABELS: Record<TemplateRecord["framework"], string> = {
+interface TemplateCardProps {
+  template: TemplateRecord;
+  onSelectCategory?: (category: string) => void;
+  onToast?: (message: string) => void;
+}
+
+const FRAMEWORK_SHORT: Record<TemplateRecord["framework"], string> = {
   hyperframes: "HyperFrames",
   remotion: "Remotion",
   "motion-canvas": "Motion Canvas",
@@ -21,216 +29,300 @@ const FRAMEWORK_LABELS: Record<TemplateRecord["framework"], string> = {
   "web-animation": "Web Motion",
 };
 
-const FRAMEWORK_STYLES: Record<TemplateRecord["framework"], string> = {
-  hyperframes: "border-amber-400/40 bg-amber-400/15 text-amber-200",
-  remotion: "border-sky-400/40 bg-sky-400/15 text-sky-200",
-  "motion-canvas": "border-violet-400/40 bg-violet-400/15 text-violet-200",
-  threejs: "border-emerald-400/40 bg-emerald-400/15 text-emerald-200",
-  "web-animation": "border-zinc-500/40 bg-zinc-500/15 text-zinc-200",
-};
+function formatDuration(seconds?: number): string | null {
+  if (!seconds || !Number.isFinite(seconds)) return null;
+  const total = Math.round(seconds);
+  const mins = Math.floor(total / 60);
+  const secs = total % 60;
+  return `${mins}:${secs.toString().padStart(2, "0")}`;
+}
 
-export function TemplateCard({ template }: { template: TemplateRecord }) {
+function getFallbackAspectClass(template: TemplateRecord): string {
+  if (template.aspectRatio === "9:16") return "aspect-[9/14]";
+  if (template.aspectRatio === "1:1") return "aspect-square";
+  return "aspect-[16/10]";
+}
+
+export function TemplateCard({
+  template,
+  onSelectCategory,
+  onToast,
+}: TemplateCardProps) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    function handleOutsideClick(e: MouseEvent) {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", handleOutsideClick);
+    return () => document.removeEventListener("mousedown", handleOutsideClick);
+  }, [menuOpen]);
+
   const mediaSrc = template.media.localPath || template.media.sourceUrl;
   const hasVisualMedia =
     (template.media.status === "ready" || template.media.status === "external_only") &&
     Boolean(mediaSrc);
 
-  return (
-    <article className="group relative flex flex-col overflow-hidden rounded-2xl border border-zinc-800/90 bg-zinc-950/80 transition duration-200 hover:-translate-y-0.5 hover:border-zinc-700 hover:shadow-[0_12px_40px_-15px_rgba(245,158,11,0.2)]">
-      {/* 顶部 16:9 效果预览区 */}
-      <Link
-        href={`/templates/${template.slug}`}
-        className="relative block aspect-video w-full overflow-hidden border-b border-zinc-800/80 bg-zinc-900"
-      >
-        {hasVisualMedia && template.media.kind === "video" ? (
-          <video
-            src={mediaSrc}
-            muted
-            loop
-            playsInline
-            autoPlay
-            preload="metadata"
-            className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]"
-          />
-        ) : hasVisualMedia &&
-          (template.media.kind === "gif" || template.media.kind === "image") ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={mediaSrc}
-            alt={template.title}
-            className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]"
-          />
-        ) : (
-          /* 无现成视频时：展示结构化工程蓝图预览卡片 */
-          <div className="relative flex h-full w-full flex-col justify-between bg-[radial-gradient(ellipse_at_top_right,_rgba(245,158,11,0.16),_rgba(9,9,11,0.96)_65%)] p-4">
-            <div className="flex items-center justify-between text-[11px] font-mono text-zinc-400">
-              <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/30 bg-amber-400/10 px-2 py-0.5 text-amber-200">
-                <Film className="h-3 w-3" />
-                待渲染预览 · 含完整代码
-              </span>
-              {template.width && template.height ? (
-                <span>
-                  {template.width}×{template.height}
-                </span>
-              ) : null}
-            </div>
+  const durationText = formatDuration(template.durationSec);
+  const primaryCategory = template.categories[0] ?? "场景叙事";
+  const authorInitial = (template.author.login[0] ?? "M").toUpperCase();
+  const updatedShort = template.repoUpdatedAt
+    ? new Date(template.repoUpdatedAt).toLocaleDateString("zh-CN")
+    : "";
 
-            <div className="space-y-1.5">
-              <p className="font-mono text-[11px] uppercase tracking-wider text-zinc-500">
-                {template.repoFullName}
-              </p>
-              <p className="line-clamp-2 text-sm font-semibold text-zinc-100">
-                {template.title}
-              </p>
-              {template.variables.length > 0 && (
-                <div className="flex flex-wrap gap-1 pt-1">
-                  {template.variables.slice(0, 4).map((v) => (
+  async function copyText(text: string, message: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      onToast?.(message);
+    } catch {
+      onToast?.("复制失败，请检查浏览器剪贴板权限");
+    } finally {
+      setMenuOpen(false);
+    }
+  }
+
+  return (
+    <article className="group relative mb-6 break-inside-avoid">
+      {/* 媒体画布区（遵循原素材比例，横/方/竖自然呈现） */}
+      <div className="relative overflow-hidden rounded-2xl border border-[#E5E1D8] bg-[#EFECE6] shadow-[0_2px_10px_-6px_rgba(24,24,24,0.12)] transition duration-200 group-hover:border-[#CFC9BC] group-hover:shadow-[0_14px_30px_-18px_rgba(24,24,24,0.28)]">
+        <Link href={`/templates/${template.slug}`} className="block w-full">
+          {hasVisualMedia && template.media.kind === "video" ? (
+            <video
+              src={mediaSrc}
+              muted
+              loop
+              playsInline
+              autoPlay
+              preload="metadata"
+              className="block h-auto w-full object-cover transition duration-300 group-hover:scale-[1.02]"
+            />
+          ) : hasVisualMedia &&
+            (template.media.kind === "gif" || template.media.kind === "image") ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={mediaSrc}
+              alt={template.title}
+              loading="lazy"
+              className="block h-auto w-full object-cover transition duration-300 group-hover:scale-[1.02]"
+            />
+          ) : (
+            /* 无现成视频时的纸感工程缩略预览（预留足够上下安全边距，绝不遮挡角标） */
+            <div
+              className={`relative flex w-full flex-col justify-between bg-[linear-gradient(145deg,#FFFDF8_0%,#F2EFE7_58%,#E9E5DA_100%)] px-4 pb-10 pt-11 ${getFallbackAspectClass(template)}`}
+            >
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-1.5 font-mono text-[10px] text-[#78746B]">
+                  <span className="inline-block h-1.5 w-1.5 rounded-full bg-[#181818]" />
+                  <span>{FRAMEWORK_SHORT[template.framework]}</span>
+                  {template.width && template.height && (
+                    <span>
+                      · {template.width}×{template.height}
+                    </span>
+                  )}
+                </div>
+                <p className="line-clamp-2 text-sm font-semibold leading-snug text-[#181818]">
+                  {template.originalName}
+                </p>
+              </div>
+
+              {template.variables.length > 0 ? (
+                <div className="mt-3 flex flex-wrap gap-1">
+                  {template.variables.slice(0, 3).map((v) => (
                     <span
                       key={v.id}
-                      className="rounded border border-zinc-700/80 bg-zinc-900/90 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300"
+                      className="rounded-md border border-[#DFDAD0] bg-white/90 px-1.5 py-0.5 font-mono text-[10px] text-[#4A4741]"
                     >
                       {v.id}
                     </span>
                   ))}
-                  {template.variables.length > 4 && (
-                    <span className="rounded border border-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-zinc-500">
-                      +{template.variables.length - 4}
+                  {template.variables.length > 3 && (
+                    <span className="rounded-md bg-[#E6E2D7] px-1.5 py-0.5 font-mono text-[10px] text-[#6B6860]">
+                      +{template.variables.length - 3}
                     </span>
                   )}
                 </div>
+              ) : (
+                <div className="mt-3 flex items-center gap-1 text-[10px] text-[#8B877E]">
+                  <span className="h-1.5 w-4 rounded-sm bg-[#D6D1C5]" />
+                  <span className="h-1.5 w-4 rounded-sm bg-[#D6D1C5]" />
+                  <span className="h-1.5 w-4 rounded-sm bg-[#C5F038]" />
+                  <span className="ml-1">待渲染预览</span>
+                </div>
               )}
             </div>
-          </div>
-        )}
+          )}
 
-        {/* 左上角框架徽章 */}
-        <div className="pointer-events-none absolute left-3 top-3 flex items-center gap-1.5">
-          <span
-            className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium backdrop-blur-md ${FRAMEWORK_STYLES[template.framework]}`}
-          >
-            {FRAMEWORK_LABELS[template.framework]}
+          {/* Hover 居中播放/进入预览按钮 */}
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[#181818]/0 transition duration-200 group-hover:bg-[#181818]/18">
+            <span className="flex h-11 w-11 scale-90 items-center justify-center rounded-full bg-white/95 text-[#181818] opacity-0 shadow-lg transition duration-200 group-hover:scale-100 group-hover:opacity-100">
+              <Play className="h-4 w-4 translate-x-[1px] fill-[#181818]" />
+            </span>
+          </div>
+        </Link>
+
+        {/* 左上角标志性酸橙绿状态标 */}
+        <div className="pointer-events-none absolute left-2.5 top-2.5 flex items-center gap-1">
+          <span className="inline-flex items-center gap-1 rounded-full bg-[#C5F038] px-2.5 py-0.5 text-[11px] font-semibold text-[#181818] shadow-sm">
+            <Code2 className="h-3 w-3" />
+            开源可 Remix
           </span>
-          {template.media.kind === "video" && hasVisualMedia && (
-            <span className="rounded-full border border-emerald-400/35 bg-black/65 px-2 py-0.5 text-[10px] font-mono text-emerald-300 backdrop-blur-md">
-              MP4
-            </span>
-          )}
-          {template.media.kind === "gif" && hasVisualMedia && (
-            <span className="rounded-full border border-sky-400/35 bg-black/65 px-2 py-0.5 text-[10px] font-mono text-sky-300 backdrop-blur-md">
-              GIF
-            </span>
+        </div>
+
+        {/* 右上角 Hover / 展开 快捷操作按钮 */}
+        <div
+          ref={menuRef}
+          className={`absolute right-2.5 top-2.5 z-20 transition duration-150 ${
+            menuOpen ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-within:opacity-100"
+          }`}
+        >
+          <button
+            type="button"
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setMenuOpen((prev) => !prev);
+            }}
+            aria-label="动效模板快捷操作"
+            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full bg-[#181818]/80 text-white backdrop-blur-sm transition hover:bg-[#181818]"
+          >
+            <MoreHorizontal className="h-4 w-4" />
+          </button>
+
+          {menuOpen && (
+            <div className="absolute right-0 mt-1.5 w-48 overflow-hidden rounded-xl border border-[#E5E1D8] bg-white p-1 shadow-xl">
+              <button
+                type="button"
+                onClick={() =>
+                  copyText(
+                    template.remixPrompt,
+                    `已复制「${template.title}」的 AI Remix Prompt`
+                  )
+                }
+                className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-[#181818] transition hover:bg-[#F4F1EA]"
+              >
+                <Sparkles className="h-3.5 w-3.5 text-[#5c740a]" />
+                复制 AI Remix Prompt
+              </button>
+              <Link
+                href={`/templates/${template.slug}`}
+                onClick={() => setMenuOpen(false)}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-xs text-[#3F3D38] transition hover:bg-[#F4F1EA]"
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5 text-[#6B6860]" />
+                查看参数与源码详情
+              </Link>
+              <a
+                href={template.repoUrl}
+                target="_blank"
+                rel="noreferrer"
+                onClick={() => setMenuOpen(false)}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-xs text-[#3F3D38] transition hover:bg-[#F4F1EA]"
+              >
+                <ExternalLink className="h-3.5 w-3.5 text-[#6B6860]" />
+                打开 GitHub 源仓库
+              </a>
+              <button
+                type="button"
+                onClick={() =>
+                  copyText(
+                    `${window.location.origin}/templates/${template.slug}`,
+                    "已复制模板分享链接"
+                  )
+                }
+                className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-xs text-[#3F3D38] transition hover:bg-[#F4F1EA]"
+              >
+                <Link2 className="h-3.5 w-3.5 text-[#6B6860]" />
+                复制模板链接
+              </button>
+            </div>
           )}
         </div>
 
-        {/* 右下角规格芯片 */}
-        {(template.aspectRatio || template.durationSec) && (
-          <div className="pointer-events-none absolute bottom-2.5 right-2.5 flex items-center gap-1.5 rounded-lg border border-zinc-700/70 bg-black/75 px-2 py-0.5 font-mono text-[11px] text-zinc-200 backdrop-blur-md">
-            {template.aspectRatio && <span>{template.aspectRatio}</span>}
-            {template.aspectRatio && template.durationSec && (
-              <span className="text-zinc-600">·</span>
-            )}
-            {template.durationSec && (
-              <span className="inline-flex items-center gap-1">
-                <Clock className="h-3 w-3 text-amber-300" />
-                {template.durationSec}s
-              </span>
-            )}
+        {/* 左下角 Hover 信息胶囊 */}
+        <div className="pointer-events-none absolute bottom-2.5 left-2.5 opacity-0 transition duration-150 group-hover:opacity-100">
+          <span className="rounded-md bg-[#181818]/75 px-2 py-0.5 font-mono text-[10px] text-white/95 backdrop-blur-sm">
+            {FRAMEWORK_SHORT[template.framework]}
+            {updatedShort ? ` · ${updatedShort}` : ""}
+          </span>
+        </div>
+
+        {/* 右下角极简时长 / 比例胶囊 */}
+        {(durationText || template.aspectRatio) && (
+          <div className="pointer-events-none absolute bottom-2.5 right-2.5 rounded-md bg-[#181818]/80 px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums text-white backdrop-blur-sm">
+            {durationText ?? template.aspectRatio}
           </div>
         )}
-      </Link>
+      </div>
 
-      {/* 内容主体 */}
-      <div className="flex flex-1 flex-col justify-between p-4">
-        <div className="space-y-2.5">
-          <div className="flex items-start justify-between gap-2">
-            <Link
-              href={`/templates/${template.slug}`}
-              className="line-clamp-2 text-base font-semibold leading-snug text-zinc-100 transition group-hover:text-amber-300"
-            >
-              {template.title}
-            </Link>
-            <Link
-              href={`/templates/${template.slug}`}
-              aria-label={`查看 ${template.title}`}
-              className="mt-0.5 shrink-0 rounded-lg border border-zinc-800 p-1.5 text-zinc-400 transition hover:border-amber-400/50 hover:text-amber-200"
-            >
-              <ArrowUpRight className="h-3.5 w-3.5" />
-            </Link>
-          </div>
+      {/* 卡片底部极简 3 层信息 */}
+      <div className="mt-2.5 space-y-2 px-0.5">
+        {/* 1. 标题 */}
+        <Link
+          href={`/templates/${template.slug}`}
+          className="block line-clamp-2 text-[14px] font-semibold leading-snug text-[#181818] transition group-hover:text-[#000000] group-hover:underline group-hover:decoration-[#C5F038] group-hover:decoration-2 group-hover:underline-offset-2"
+        >
+          {template.title}
+        </Link>
 
-          <p className="line-clamp-2 text-xs leading-relaxed text-zinc-400">
-            {template.summary}
-          </p>
+        {/* 2. 单主分类胶囊 + 一键复制小按钮 */}
+        <div className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => onSelectCategory?.(primaryCategory)}
+            className="cursor-pointer rounded-md bg-[#EFECE6] px-2 py-0.5 text-[11px] font-medium text-[#57544D] transition hover:bg-[#E4DFD4] hover:text-[#181818]"
+          >
+            {primaryCategory}
+          </button>
 
-          {/* 分类与技术栈标签 */}
-          <div className="flex flex-wrap gap-1.5 pt-0.5">
-            {template.categories.slice(0, 2).map((cat) => (
-              <span
-                key={cat}
-                className="rounded-md bg-zinc-900 px-2 py-0.5 text-[11px] text-zinc-300"
-              >
-                {cat}
-              </span>
-            ))}
-            {template.techStack.slice(0, 2).map((tech) => (
-              <span
-                key={tech}
-                className="rounded-md border border-zinc-800 px-2 py-0.5 font-mono text-[10px] text-zinc-400"
-              >
-                {tech}
-              </span>
-            ))}
-          </div>
+          <button
+            type="button"
+            onClick={() =>
+              copyText(
+                template.remixPrompt,
+                `已复制「${template.title}」的 AI Remix Prompt`
+              )
+            }
+            className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[#6B6860] transition hover:bg-[#C5F038]/55 hover:text-[#181818]"
+            title="一键复制 AI Remix Prompt"
+          >
+            <Copy className="h-3 w-3" />
+            Remix
+          </button>
         </div>
 
-        {/* 底部元信息栏 */}
-        <div className="mt-4 flex items-center justify-between border-t border-zinc-900 pt-3 text-[11px] text-zinc-400">
-          <div className="flex items-center gap-3">
-            <span className="inline-flex items-center gap-1 font-mono">
-              <Star className="h-3 w-3 text-amber-400" />
+        {/* 3. 作者与核心计数 */}
+        <div className="flex items-center justify-between pt-0.5 text-[11px] text-[#7A766D]">
+          <a
+            href={template.author.profileUrl || template.repoUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex min-w-0 items-center gap-1.5 transition hover:text-[#181818]"
+          >
+            <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[#E5E1D8] text-[9px] font-bold text-[#181818]">
+              {authorInitial}
+            </span>
+            <span className="truncate">{template.author.login}</span>
+          </a>
+
+          <div className="flex shrink-0 items-center gap-2.5 tabular-nums">
+            <span className="inline-flex items-center gap-0.5" title="GitHub Stars">
+              <Star className="h-3 w-3 text-[#8C877C]" />
               {template.stars}
             </span>
             <span
-              className="inline-flex items-center gap-1"
-              title="已抽取的可调参数数量"
+              className="inline-flex items-center gap-0.5"
+              title="已自动抽取的结构化可调参数"
             >
-              <SlidersHorizontal className="h-3 w-3 text-zinc-500" />
-              {template.variables.length} 参数
-            </span>
-            {template.compositions.length > 0 && (
-              <span
-                className="inline-flex items-center gap-1"
-                title="检测到的合成/轨道数量"
-              >
-                <Layers className="h-3 w-3 text-zinc-500" />
-                {template.compositions.length} 合成
-              </span>
-            )}
-          </div>
-
-          <div className="flex items-center gap-1.5">
-            <span
-              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] ${
-                template.license
-                  ? "bg-emerald-500/10 text-emerald-300"
-                  : "bg-zinc-800/90 text-zinc-400"
-              }`}
-            >
-              <Scale className="h-2.5 w-2.5" />
-              {template.license ?? "未声明协议"}
+              <SlidersHorizontal className="h-3 w-3 text-[#8C877C]" />
+              {template.variables.length}
             </span>
           </div>
         </div>
       </div>
-
-      {/* 底部快速提示 */}
-      <Link
-        href={`/templates/${template.slug}#remix`}
-        className="flex items-center justify-center gap-1.5 border-t border-zinc-900 bg-zinc-900/40 py-2 text-xs font-medium text-zinc-300 transition hover:bg-amber-400/10 hover:text-amber-200"
-      >
-        <Sparkles className="h-3.5 w-3.5 text-amber-400" />
-        查看参数并一键 Remix
-      </Link>
     </article>
   );
 }

@@ -1,14 +1,67 @@
 @import "tailwindcss";
 
 :root {
-  color-scheme: dark;
+  color-scheme: light;
+  --mc-bg: #f7f5f0;
+  --mc-surface: #ffffff;
+  --mc-surface-muted: #efece6;
+  --mc-ink: #181818;
+  --mc-ink-muted: #6b6860;
+  --mc-lime: #c5f038;
+  --mc-border: #e5e1d8;
 }
 
 body {
   font-family:
     -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
     "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-  background-image:
-    radial-gradient(circle at 20% 0%, rgba(245, 158, 11, 0.08), transparent 40%),
-    radial-gradient(circle at 80% 10%, rgba(56, 189, 248, 0.06), transparent 38%);
+  background-color: var(--mc-bg);
+  color: var(--mc-ink);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 酸橙绿荧光笔下划线高亮效果 */
+.lime-highlight {
+  position: relative;
+  display: inline-block;
+  z-index: 0;
+}
+
+.lime-highlight::after {
+  content: "";
+  position: absolute;
+  left: -3px;
+  right: -3px;
+  bottom: 0.08em;
+  height: 0.38em;
+  background-color: var(--mc-lime);
+  border-radius: 4px;
+  z-index: -1;
+}
+
+/* 细滑块美化 */
+input[type="range"].mc-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+}
+
+input[type="range"].mc-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: #e2ded4;
+}
+
+input[type="range"].mc-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 12px;
+  width: 12px;
+  margin-top: -4px;
+  border-radius: 9999px;
+  background: #181818;
+  cursor: pointer;
 }
