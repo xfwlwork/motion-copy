@@ -1,0 +1,126 @@
+export type MotionFramework =
+  | "hyperframes"
+  | "remotion"
+  | "motion-canvas"
+  | "threejs"
+  | "web-animation";
+
+export type MediaStatus = "ready" | "external_only" | "pending_render";
+
+export type MediaKind = "video" | "gif" | "image" | "none";
+
+export interface TemplateVariableOption {
+  value: string;
+  label: string;
+}
+
+export interface TemplateVariable {
+  id: string;
+  type: "boolean" | "number" | "string" | "enum" | "color" | "unknown";
+  label: string;
+  defaultValue?: string | number | boolean;
+  min?: number;
+  max?: number;
+  step?: number;
+  options?: TemplateVariableOption[];
+  description?: string;
+}
+
+export interface TemplateComposition {
+  id: string;
+  name: string;
+  durationSec?: number;
+  fps?: number;
+  width?: number;
+  height?: number;
+  sourceFile?: string;
+  trackKind?: string;
+}
+
+export interface TemplateMedia {
+  status: MediaStatus;
+  kind: MediaKind;
+  /** 本地已采集缓存的媒体路径（相对于 public/，例如 /media/xxx.mp4） */
+  localPath?: string;
+  /** 原始远程地址（来自 README / Releases / 仓库内媒体） */
+  sourceUrl?: string;
+  /** 封面图（如有） */
+  posterUrl?: string;
+  /** 无现成视频时的标准本地/CI 渲染命令 */
+  renderCommand?: string;
+  /** 渲染说明 */
+  note?: string;
+}
+
+export interface TemplateRecord {
+  /** 唯一标识，例如 nolangz--popup-book-constraints */
+  slug: string;
+  /** GitHub 仓库全名，如 owner/repo */
+  repoFullName: string;
+  repoUrl: string;
+  homepage?: string | null;
+  author: {
+    login: string;
+    avatarUrl?: string;
+    profileUrl?: string;
+  };
+  /** 面向创作者的总结标题 */
+  title: string;
+  /** 原始仓库标题/名称 */
+  originalName: string;
+  /** 一句话核心亮点/总结 */
+  summary: string;
+  /** 从 BRIEF.md / README.md 抽离的创作思路或适用说明 */
+  creativeIntent?: string;
+  framework: MotionFramework;
+  /** 使用到的动效/渲染库，如 Three.js、GSAP、Tailwind、React */
+  techStack: string[];
+  /** 场景分类标签 */
+  categories: string[];
+  /** 风格标签 */
+  styleTags: string[];
+  /** 宽高比，如 16:9 / 9:16 / 1:1 */
+  aspectRatio?: string;
+  width?: number;
+  height?: number;
+  durationSec?: number;
+  fps?: number;
+  language?: string;
+  /** 开源协议 SPDX ID，如 MIT、Apache-2.0，null 表示仓库未声明协议 */
+  license: string | null;
+  stars: number;
+  defaultBranch: string;
+  /** 关键入口文件与结构清单 */
+  entryFiles: string[];
+  /** 可替换/可调节参数（如 HyperFrames data-composition-variables 或 Remotion Props） */
+  variables: TemplateVariable[];
+  /** 子合成/轨道/多模板清单 */
+  compositions: TemplateComposition[];
+  /** 音轨、字体、脚本等附属特征 */
+  tracks: {
+    hasCaptions: boolean;
+    hasAudio: boolean;
+    audioFiles: string[];
+    customFonts: string[];
+  };
+  /** 效果视频与媒体采集状态 */
+  media: TemplateMedia;
+  /** 一键复制给 AI（Claude Code / Cursor 等）直接 Remix 的结构化提示词 */
+  remixPrompt: string;
+  /** 本地运行与渲染命令 */
+  commands: {
+    dev?: string;
+    render?: string;
+    install?: string;
+  };
+  /** 摘要生成模式：llm 表示由大模型总结，rule 表示由确定性规则引擎生成 */
+  summarizedBy: "llm" | "rule";
+  repoUpdatedAt: string;
+  ingestedAt: string;
+}
+
+export interface TemplateDatabase {
+  version: number;
+  updatedAt: string;
+  items: TemplateRecord[];
+}
