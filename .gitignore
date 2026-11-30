@@ -1,0 +1,21 @@
+# 依赖与构建产物
+node_modules/
+.next/
+out/
+dist/
+
+# 环境变量
+.env
+.env.local
+.env.*.local
+
+# 临时渲染与缓存目录
+.cache/
+tmp/
+renders/
+
+# 日志与系统文件
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
