@@ -49,9 +49,84 @@ function classifyUrl(url: string): "video" | "gif" | "image" | null {
 }
 
 function isBadgeOrIcon(url: string): boolean {
-  return /(shields\.io|badge|img\.shields|travis-ci|codecov|coveralls|favicon|logo-small|avatar|star-history|buymeacoffee|vercel\.com\/button)/i.test(
+  return /(shields\.io|badge|img\.shields|travis-ci|codecov|coveralls|favicon|logo-small|avatar|star-history|buymeacoffee|vercel\.com\/button|remotion-dev\/logo|animated-logo-banner|brand-?logo|wordmark)/i.test(
     url
   );
+}
+
+/**
+ * 零依赖读取常见图片格式（PNG / GIF / WebP / JPEG）头部宽高，供瀑布流预留比例
+ */
+function probeImageDimensions(
+  buffer: Buffer,
+  ext: string
+): { width: number; height: number } | null {
+  try {
+    if (ext === ".png" && buffer.length >= 24) {
+      if (buffer.toString("ascii", 1, 4) === "PNG") {
+        return {
+          width: buffer.readUInt32BE(16),
+          height: buffer.readUInt32BE(20),
+        };
+      }
+    }
+    if (ext === ".gif" && buffer.length >= 10) {
+      if (buffer.toString("ascii", 0, 3) === "GIF") {
+        return {
+          width: buffer.readUInt16LE(6),
+          height: buffer.readUInt16LE(8),
+        };
+      }
+    }
+    if (ext === ".webp" && buffer.length >= 30) {
+      if (
+        buffer.toString("ascii", 0, 4) === "RIFF" &&
+        buffer.toString("ascii", 8, 12) === "WEBP"
+      ) {
+        const chunk = buffer.toString("ascii", 12, 16);
+        if (chunk === "VP8X") {
+          const w = 1 + (buffer[24] | (buffer[25] << 8) | (buffer[26] << 16));
+          const h = 1 + (buffer[27] | (buffer[28] << 8) | (buffer[29] << 16));
+          return { width: w, height: h };
+        }
+        if (chunk === "VP8 " && buffer.length >= 30) {
+          const w = buffer.readUInt16LE(26) & 0x3fff;
+          const h = buffer.readUInt16LE(28) & 0x3fff;
+          return { width: w, height: h };
+        }
+        if (chunk === "VP8L" && buffer.length >= 25) {
+          const bits = buffer.readUInt32LE(21);
+          const w = (bits & 0x3fff) + 1;
+          const h = ((bits >> 14) & 0x3fff) + 1;
+          return { width: w, height: h };
+        }
+      }
+    }
+    if ((ext === ".jpg" || ext === ".jpeg") && buffer.length >= 4) {
+      let offset = 2;
+      while (offset + 9 < buffer.length) {
+        if (buffer[offset] !== 0xff) break;
+        const marker = buffer[offset + 1];
+        const size = buffer.readUInt16BE(offset + 2);
+        if (
+          marker === 0xc0 ||
+          marker === 0xc1 ||
+          marker === 0xc2 ||
+          marker === 0xc3
+        ) {
+          return {
+            height: buffer.readUInt16BE(offset + 5),
+            width: buffer.readUInt16BE(offset + 7),
+          };
+        }
+        if (size < 2) break;
+        offset += 2 + size;
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
 }
 
 /**
@@ -203,12 +278,18 @@ export async function captureTemplateMedia(
       const fileName = `${slug}${detected.ext}`;
       const absPath = path.join(MEDIA_DIR, fileName);
       await fs.writeFile(absPath, buffer);
+      const dims =
+        detected.kind !== "video"
+          ? probeImageDimensions(buffer, detected.ext)
+          : null;
 
       return {
         status: "ready",
         kind: detected.kind,
         localPath: `/media/${fileName}`,
         sourceUrl: candidate.url,
+        width: dims?.width,
+        height: dims?.height,
         renderCommand,
         note: `已从源仓库自动采集${detected.kind === "video" ? "效果视频" : detected.kind === "gif" ? "动态预览 GIF" : "静态预览图"}并缓存至本地。`,
       };

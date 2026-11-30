@@ -105,24 +105,29 @@ function buildRemixPrompt(input: SummaryInput, title: string): string {
       : "";
 
   return [
-    `请基于开源动效模板「${title}」（${repo.html_url}）进行内容 Remix，保留原项目的核心视觉质感与节奏结构：`,
+    `请直接使用开源动效模板「${title}」（${repo.html_url}）完成内容 Remix，保留原项目的核心视觉质感与节奏结构：`,
     "",
     `1. 框架与技术栈：${input.framework}（${input.techStack.join(" / ")}）`,
     input.width && input.height
-      ? `2. 画面规格：${input.width}×${input.height}${input.durationSec ? `，时长约 ${input.durationSec}s` : ""}`
-      : `2. 画面规格：按我的目标发布平台调整（16:9 横屏 / 9:16 竖屏）`,
+      ? `2. 画面规格：保持原始 ${input.width}×${input.height}${input.durationSec ? `，时长约 ${input.durationSec}s` : ""}`
+      : `2. 画面规格：保持原模板默认画幅比例`,
     compLine ? `3. ${compLine}` : "",
-    "4. 可直接调整的参数 / 变量：",
+    "4. 内置可调参数 / 变量：",
     varLines,
     "",
-    "请先拉取/读取该模板结构，然后按我下面提供的新文案、配色和素材直接替换内容并生成可预览版本：",
-    "- 新主题/文案：【在这里填入你的内容】",
-    "- 品牌主色/字体：【保留默认或填入你的配色】",
-    "- 目标输出：【横屏 1080p / 竖屏 9:16 / 无字幕干净版】",
+    "请先克隆仓库并验证本地可运行，将所有可替换文案与品牌主色抽离为清晰的顶部配置常量，保留原有动效曲线与节奏结构，然后输出预览启动方式。",
   ]
     .filter(Boolean)
     .join("\n");
 }
+
+const CURATED_TITLES: Record<string, string> = {
+  "nolangz/popup-book-constraints": "立体书定格动效 · 多维约束纸艺展开",
+  "remotion-dev/template-tiktok": "TikTok 逐字高亮字幕动效模板",
+  "remotion-dev/template-audiogram": "播客声波与字幕同步卡片模板",
+  "remotion-dev/template-code-hike": "Code Hike 代码平滑过渡演示模板",
+  "reactvideoeditor/remotion-templates": "RVE 模块化动效组件合集",
+};
 
 function buildRuleSummary(input: SummaryInput): SummaryOutput {
   const { repo } = input.snapshot;
@@ -132,7 +137,7 @@ function buildRuleSummary(input: SummaryInput): SummaryOutput {
 
   const { categories, styleTags } = inferCategoriesAndStyles(input);
 
-  // 生成简洁可读的中文/双语总结标题
+  // 标题去冗余：不再机械拼接分类名（分类胶囊已单独展示）
   const isGenericHeading =
     !rawHeading || /^remotion video$/i.test(rawHeading) || rawHeading.length < 3;
   const displayName = isGenericHeading
@@ -141,13 +146,7 @@ function buildRuleSummary(input: SummaryInput): SummaryOutput {
         .replace(/\b\w/g, (c) => c.toUpperCase())
     : rawHeading;
 
-  let title = displayName;
-  if (repo.full_name.toLowerCase() === "nolangz/popup-book-constraints") {
-    title = "立体书定格动效 · 多维约束纸艺展开模板";
-  } else if (!/[\u4e00-\u9fa5]/.test(title)) {
-    const primaryCat = categories[0] ?? "动效模板";
-    title = `${title} · ${primaryCat}`;
-  }
+  const title = CURATED_TITLES[repo.full_name.toLowerCase()] ?? displayName;
 
   // 提炼一句话亮点
   let summary = "";

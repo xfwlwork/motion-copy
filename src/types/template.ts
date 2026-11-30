@@ -56,6 +56,10 @@ export interface TemplateMedia {
   sourceUrl?: string;
   /** 封面图（如有） */
   posterUrl?: string;
+  /** 媒体实际像素宽度（用于瀑布流预留比例，避免布局跳动） */
+  width?: number;
+  /** 媒体实际像素高度 */
+  height?: number;
   /** 无现成视频时的标准本地/CI 渲染命令 */
   renderCommand?: string;
   /** 渲染说明 */

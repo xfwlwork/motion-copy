@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-11-30T07:31:50.150Z",
+  "updatedAt": "2026-11-30T08:00:09.629Z",
   "items": [
     {
       "slug": "nolangz--popup-book-constraints",
@@ -12,7 +12,7 @@
         "avatarUrl": "https://avatars.githubusercontent.com/u/64394910?v=4",
         "profileUrl": "https://github.com/nolangz"
       },
-      "title": "立体书定格动效 · 多维约束纸艺展开模板",
+      "title": "立体书定格动效 · 多维约束纸艺展开",
       "originalName": "popup-book-constraints",
       "summary": "为一段中文口播 SRT（#64–#79，原片 00:02:04,500 → 00:02:42,700）做 38.2 s 的定格动画（stop-motion）插片， 帮助观众理解这段话，同时富有创意。用户原话：\"为这个srt做一段视频，用定格风格来做，让观众更好地理解这段话，同时富；内置 6 项结构化可调参数。",
       "creativeIntent": "为一段中文口播 SRT（#64–#79，原片 00:02:04,500 → 00:02:42,700）做 38.2 s 的定格动画（stop-motion）插片， 帮助观众理解这段话，同时富有创意。用户原话：\"为这个srt做一段视频，用定格风格来做，让观众更好地理解这段话，同时富有创意\"。 选定概念 ⑤ 立体书 ——「脱颖而出」就是字面意思：从纸面上立起来。 和 Gemini 一轮轮对话，每轮产出一页，五页装订成一本带五个拉条的立体书；每拉一条约束，就立起一层 （世界观·故事 / 时间跨度 / 时代背景 / 画面风格 / 节奏·声音）；最后满桌平平的灰色打印纸里，只有这本书立了起来。 画面时间严格对齐 SRT（t=0 = 原片 00",
@@ -155,7 +155,7 @@
         "renderCommand": "npm run render  # npx --yes hyperframes@0.8.64 render",
         "note": "源仓库未提供预渲染 MP4/GIF，已纳入渲染队列（支持在装有 FFmpeg 的环境或 GitHub Actions 中自动渲染预览）。"
       },
-      "remixPrompt": "请基于开源动效模板「立体书定格动效 · 多维约束纸艺展开模板」（https://github.com/nolangz/popup-book-constraints）进行内容 Remix，保留原项目的核心视觉质感与节奏结构：\n1. 框架与技术栈：hyperframes（HyperFrames / Three.js / GSAP / Canvas / WebGL / JavaScript）\n2. 画面规格：1920×1080，时长约 38.2s\n3. 合成/组件入口：`main`、`captions`\n4. 可直接调整的参数 / 变量：\n- `captions` (boolean, 默认值: true): 字幕（烧进画面）\n- `fps` (enum, 默认值: \"12\"): TIME · 定格帧率\n- `jitter` (number, 默认值: 1): SPACE · 手放位移\n- `boil` (number, 默认值: 1): FORM · 边缘颤动\n- `matter` (number, 默认值: 1): MATTER · 颗粒\n- `flicker` (number, 默认值: 1): LIGHT · 曝光闪烁\n请先拉取/读取该模板结构，然后按我下面提供的新文案、配色和素材直接替换内容并生成可预览版本：\n- 新主题/文案：【在这里填入你的内容】\n- 品牌主色/字体：【保留默认或填入你的配色】\n- 目标输出：【横屏 1080p / 竖屏 9:16 / 无字幕干净版】",
+      "remixPrompt": "请直接使用开源动效模板「立体书定格动效 · 多维约束纸艺展开」（https://github.com/nolangz/popup-book-constraints）完成内容 Remix，保留原项目的核心视觉质感与节奏结构：\n1. 框架与技术栈：hyperframes（HyperFrames / Three.js / GSAP / Canvas / WebGL / JavaScript）\n2. 画面规格：保持原始 1920×1080，时长约 38.2s\n3. 合成/组件入口：`main`、`captions`\n4. 内置可调参数 / 变量：\n- `captions` (boolean, 默认值: true): 字幕（烧进画面）\n- `fps` (enum, 默认值: \"12\"): TIME · 定格帧率\n- `jitter` (number, 默认值: 1): SPACE · 手放位移\n- `boil` (number, 默认值: 1): FORM · 边缘颤动\n- `matter` (number, 默认值: 1): MATTER · 颗粒\n- `flicker` (number, 默认值: 1): LIGHT · 曝光闪烁\n请先克隆仓库并验证本地可运行，将所有可替换文案与品牌主色抽离为清晰的顶部配置常量，保留原有动效曲线与节奏结构，然后输出预览启动方式。",
       "commands": {
         "install": "npm install",
         "dev": "npm run dev  # npx --yes hyperframes@0.8.64 preview",
@@ -163,7 +163,7 @@
       },
       "summarizedBy": "rule",
       "repoUpdatedAt": "2026-09-24T09:35:17Z",
-      "ingestedAt": "2026-11-30T07:31:41.759Z"
+      "ingestedAt": "2026-11-30T07:59:59.067Z"
     },
     {
       "slug": "remotion-dev--template-tiktok",
@@ -175,7 +175,7 @@
         "avatarUrl": "https://avatars.githubusercontent.com/u/85344006?v=4",
         "profileUrl": "https://github.com/remotion-dev"
       },
-      "title": "Template Tiktok · 文字排版",
+      "title": "TikTok 逐字高亮字幕动效模板",
       "originalName": "template-tiktok",
       "summary": "Generate TikTok-style captions with Whisper.cpp；内置 1 项结构化可调参数。",
       "framework": "remotion",
@@ -234,13 +234,13 @@
       },
       "media": {
         "status": "ready",
-        "kind": "gif",
-        "localPath": "/media/remotion-dev--template-tiktok.gif",
-        "sourceUrl": "https://github.com/remotion-dev/logo/raw/main/animated-logo-banner-light.gif",
+        "kind": "video",
+        "localPath": "/media/remotion-dev--template-tiktok.mp4",
+        "sourceUrl": "https://raw.githubusercontent.com/remotion-dev/template-tiktok/main/public/sample-video.mp4",
         "renderCommand": "npm run build  # remotion bundle",
-        "note": "已从源仓库自动采集动态预览 GIF并缓存至本地。"
+        "note": "已从源仓库自动采集效果视频并缓存至本地。"
       },
-      "remixPrompt": "请基于开源动效模板「Template Tiktok · 文字排版」（https://github.com/remotion-dev/template-tiktok）进行内容 Remix，保留原项目的核心视觉质感与节奏结构：\n1. 框架与技术栈：remotion（Remotion / React / Zod Schema / TypeScript / Captions）\n2. 画面规格：1080×1920\n3. 合成/组件入口：`CaptionedVideo`\n4. 可直接调整的参数 / 变量：\n- `src` (string, 默认值: \"staticFile(\\\"sample-video.mp4\\\")\"): src\n请先拉取/读取该模板结构，然后按我下面提供的新文案、配色和素材直接替换内容并生成可预览版本：\n- 新主题/文案：【在这里填入你的内容】\n- 品牌主色/字体：【保留默认或填入你的配色】\n- 目标输出：【横屏 1080p / 竖屏 9:16 / 无字幕干净版】",
+      "remixPrompt": "请直接使用开源动效模板「TikTok 逐字高亮字幕动效模板」（https://github.com/remotion-dev/template-tiktok）完成内容 Remix，保留原项目的核心视觉质感与节奏结构：\n1. 框架与技术栈：remotion（Remotion / React / Zod Schema / TypeScript / Captions）\n2. 画面规格：保持原始 1080×1920\n3. 合成/组件入口：`CaptionedVideo`\n4. 内置可调参数 / 变量：\n- `src` (string, 默认值: \"staticFile(\\\"sample-video.mp4\\\")\"): src\n请先克隆仓库并验证本地可运行，将所有可替换文案与品牌主色抽离为清晰的顶部配置常量，保留原有动效曲线与节奏结构，然后输出预览启动方式。",
       "commands": {
         "install": "npm install",
         "dev": "npm run dev  # remotion studio",
@@ -248,7 +248,7 @@
       },
       "summarizedBy": "rule",
       "repoUpdatedAt": "2026-11-24T17:20:25Z",
-      "ingestedAt": "2026-11-30T07:31:44.090Z"
+      "ingestedAt": "2026-11-30T08:00:03.409Z"
     },
     {
       "slug": "remotion-dev--template-audiogram",
@@ -260,7 +260,7 @@
         "avatarUrl": "https://avatars.githubusercontent.com/u/85344006?v=4",
         "profileUrl": "https://github.com/remotion-dev"
       },
-      "title": "Remotion Audiogram Template · 文字排版",
+      "title": "播客声波与字幕同步卡片模板",
       "originalName": "template-audiogram",
       "summary": "A template for making podcast video clips with Remotion；内置 14 项结构化可调参数。",
       "framework": "remotion",
@@ -400,10 +400,12 @@
         "kind": "image",
         "localPath": "/media/remotion-dev--template-audiogram.png",
         "sourceUrl": "https://github.com/marcusstenbeck/remotion-template-audiogram/raw/main/Promo.png",
+        "width": 1280,
+        "height": 720,
         "renderCommand": "npm run build  # remotion bundle",
         "note": "已从源仓库自动采集静态预览图并缓存至本地。"
       },
-      "remixPrompt": "请基于开源动效模板「Remotion Audiogram Template · 文字排版」（https://github.com/remotion-dev/template-audiogram）进行内容 Remix，保留原项目的核心视觉质感与节奏结构：\n1. 框架与技术栈：remotion（Remotion / React / Zod Schema / TypeScript / Captions）\n2. 画面规格：1080×1080\n3. 合成/组件入口：`Audiogram`\n4. 可直接调整的参数 / 变量：\n- `audioFileUrl` (string, 默认值: \"staticFile(\\\"dialogue.wav\\\")\"): audioFileUrl\n- `titleColor` (string, 默认值: \"rgba(186\"): titleColor\n- `captions` (string, 默认值: \"null\"): captions\n- `captionsFileName` (string, 默认值: \"staticFile(\\\"captions.json\\\")\"): captionsFileName\n- `onlyDisplayCurrentSentence` (boolean, 默认值: true): onlyDisplayCurrentSentence\n- `captionsTextColor` (string, 默认值: \"rgba(255\"): captionsTextColor\n- `visualizer` (string, 默认值: \"{\"): visualizer\n- `type` (string, 默认值: \"oscilloscope\"): type\n请先拉取/读取该模板结构，然后按我下面提供的新文案、配色和素材直接替换内容并生成可预览版本：\n- 新主题/文案：【在这里填入你的内容】\n- 品牌主色/字体：【保留默认或填入你的配色】\n- 目标输出：【横屏 1080p / 竖屏 9:16 / 无字幕干净版】",
+      "remixPrompt": "请直接使用开源动效模板「播客声波与字幕同步卡片模板」（https://github.com/remotion-dev/template-audiogram）完成内容 Remix，保留原项目的核心视觉质感与节奏结构：\n1. 框架与技术栈：remotion（Remotion / React / Zod Schema / TypeScript / Captions）\n2. 画面规格：保持原始 1080×1080\n3. 合成/组件入口：`Audiogram`\n4. 内置可调参数 / 变量：\n- `audioFileUrl` (string, 默认值: \"staticFile(\\\"dialogue.wav\\\")\"): audioFileUrl\n- `titleColor` (string, 默认值: \"rgba(186\"): titleColor\n- `captions` (string, 默认值: \"null\"): captions\n- `captionsFileName` (string, 默认值: \"staticFile(\\\"captions.json\\\")\"): captionsFileName\n- `onlyDisplayCurrentSentence` (boolean, 默认值: true): onlyDisplayCurrentSentence\n- `captionsTextColor` (string, 默认值: \"rgba(255\"): captionsTextColor\n- `visualizer` (string, 默认值: \"{\"): visualizer\n- `type` (string, 默认值: \"oscilloscope\"): type\n请先克隆仓库并验证本地可运行，将所有可替换文案与品牌主色抽离为清晰的顶部配置常量，保留原有动效曲线与节奏结构，然后输出预览启动方式。",
       "commands": {
         "install": "npm install",
         "dev": "npm run dev  # remotion studio",
@@ -411,117 +413,7 @@
       },
       "summarizedBy": "rule",
       "repoUpdatedAt": "2026-11-23T09:57:46Z",
-      "ingestedAt": "2026-11-30T07:31:46.209Z"
-    },
-    {
-      "slug": "remotion-dev--template-code-hike",
-      "repoFullName": "remotion-dev/template-code-hike",
-      "repoUrl": "https://github.com/remotion-dev/template-code-hike",
-      "homepage": "https://www.remotion.dev/templates/code-hike",
-      "author": {
-        "login": "remotion-dev",
-        "avatarUrl": "https://avatars.githubusercontent.com/u/85344006?v=4",
-        "profileUrl": "https://github.com/remotion-dev"
-      },
-      "title": "Template Code Hike · 界面演示",
-      "originalName": "template-code-hike",
-      "summary": "Beautiful code snippet animations；内置 6 项结构化可调参数。",
-      "framework": "remotion",
-      "techStack": [
-        "Remotion",
-        "React",
-        "Zod Schema",
-        "TypeScript"
-      ],
-      "categories": [
-        "界面演示"
-      ],
-      "styleTags": [
-        "暗黑科技",
-        "Remotion"
-      ],
-      "height": 1080,
-      "fps": 30,
-      "license": null,
-      "stars": 225,
-      "defaultBranch": "main",
-      "entryFiles": [
-        "remotion.config.ts",
-        "src/Root.tsx",
-        "package.json",
-        "src/CodeTransition.tsx",
-        "src/Main.tsx",
-        "src/ProgressBar.tsx"
-      ],
-      "variables": [
-        {
-          "id": "steps",
-          "type": "string",
-          "label": "steps",
-          "defaultValue": "null"
-        },
-        {
-          "id": "themeColors",
-          "type": "string",
-          "label": "themeColors",
-          "defaultValue": "null"
-        },
-        {
-          "id": "theme",
-          "type": "string",
-          "label": "theme",
-          "defaultValue": "github-dark\" as const"
-        },
-        {
-          "id": "codeWidth",
-          "type": "string",
-          "label": "codeWidth",
-          "defaultValue": "null"
-        },
-        {
-          "id": "width",
-          "type": "string",
-          "label": "width",
-          "defaultValue": "{"
-        },
-        {
-          "id": "type",
-          "type": "string",
-          "label": "type",
-          "defaultValue": "auto"
-        }
-      ],
-      "compositions": [
-        {
-          "id": "Main",
-          "name": "Main",
-          "fps": 30,
-          "height": 1080
-        }
-      ],
-      "tracks": {
-        "hasCaptions": false,
-        "hasAudio": false,
-        "audioFiles": [],
-        "customFonts": []
-      },
-      "media": {
-        "status": "ready",
-        "kind": "gif",
-        "localPath": "/media/remotion-dev--template-code-hike.gif",
-        "sourceUrl": "https://github.com/remotion-dev/logo/raw/main/animated-logo-banner-light.gif",
-        "renderCommand": "npm run build  # remotion bundle",
-        "note": "已从源仓库自动采集动态预览 GIF并缓存至本地。"
-      },
-      "remixPrompt": "请基于开源动效模板「Template Code Hike · 界面演示」（https://github.com/remotion-dev/template-code-hike）进行内容 Remix，保留原项目的核心视觉质感与节奏结构：\n1. 框架与技术栈：remotion（Remotion / React / Zod Schema / TypeScript）\n2. 画面规格：按我的目标发布平台调整（16:9 横屏 / 9:16 竖屏）\n3. 合成/组件入口：`Main`\n4. 可直接调整的参数 / 变量：\n- `steps` (string, 默认值: \"null\"): steps\n- `themeColors` (string, 默认值: \"null\"): themeColors\n- `theme` (string, 默认值: \"github-dark\\\" as const\"): theme\n- `codeWidth` (string, 默认值: \"null\"): codeWidth\n- `width` (string, 默认值: \"{\"): width\n- `type` (string, 默认值: \"auto\"): type\n请先拉取/读取该模板结构，然后按我下面提供的新文案、配色和素材直接替换内容并生成可预览版本：\n- 新主题/文案：【在这里填入你的内容】\n- 品牌主色/字体：【保留默认或填入你的配色】\n- 目标输出：【横屏 1080p / 竖屏 9:16 / 无字幕干净版】",
-      "commands": {
-        "install": "npm install",
-        "dev": "npm run dev  # remotion studio",
-        "render": "npm run build  # remotion bundle"
-      },
-      "summarizedBy": "rule",
-      "repoUpdatedAt": "2026-11-23T09:58:05Z",
-      "ingestedAt": "2026-11-30T07:31:47.666Z"
+      "ingestedAt": "2026-11-30T08:00:05.680Z"
     },
     {
       "slug": "che1008611--jinghong-30s",
@@ -608,10 +500,12 @@
         "kind": "image",
         "localPath": "/media/che1008611--jinghong-30s.webp",
         "sourceUrl": "https://raw.githubusercontent.com/che1008611/jinghong-30s/main/examples/readme-preview.webp",
+        "width": 1200,
+        "height": 449,
         "renderCommand": "npm run render  # npx --yes hyperframes@0.8.91 render",
         "note": "已从源仓库自动采集静态预览图并缓存至本地。"
       },
-      "remixPrompt": "请基于开源动效模板「惊鸿一面 - 30s 试片」（https://github.com/che1008611/jinghong-30s）进行内容 Remix，保留原项目的核心视觉质感与节奏结构：\n1. 框架与技术栈：hyperframes（HyperFrames / GSAP / JavaScript）\n2. 画面规格：1920×1080，时长约 30s\n3. 合成/组件入口：`main`、`ch1`、`wipes`\n4. 可直接调整的参数 / 变量：\n- 请先扫描仓库入口文件与配置文件中的文案、配色及时间轴常量\n请先拉取/读取该模板结构，然后按我下面提供的新文案、配色和素材直接替换内容并生成可预览版本：\n- 新主题/文案：【在这里填入你的内容】\n- 品牌主色/字体：【保留默认或填入你的配色】\n- 目标输出：【横屏 1080p / 竖屏 9:16 / 无字幕干净版】",
+      "remixPrompt": "请直接使用开源动效模板「惊鸿一面 - 30s 试片」（https://github.com/che1008611/jinghong-30s）完成内容 Remix，保留原项目的核心视觉质感与节奏结构：\n1. 框架与技术栈：hyperframes（HyperFrames / GSAP / JavaScript）\n2. 画面规格：保持原始 1920×1080，时长约 30s\n3. 合成/组件入口：`main`、`ch1`、`wipes`\n4. 内置可调参数 / 变量：\n- 请先扫描仓库入口文件与配置文件中的文案、配色及时间轴常量\n请先克隆仓库并验证本地可运行，将所有可替换文案与品牌主色抽离为清晰的顶部配置常量，保留原有动效曲线与节奏结构，然后输出预览启动方式。",
       "commands": {
         "install": "npm install",
         "dev": "npm run dev  # npx --yes hyperframes@0.8.91 preview",
@@ -619,7 +513,7 @@
       },
       "summarizedBy": "rule",
       "repoUpdatedAt": "2026-11-30T03:59:17Z",
-      "ingestedAt": "2026-11-30T07:31:49.177Z"
+      "ingestedAt": "2026-11-30T08:00:08.555Z"
     },
     {
       "slug": "reactvideoeditor--remotion-templates",
@@ -631,7 +525,7 @@
         "avatarUrl": "https://avatars.githubusercontent.com/u/187590747?v=4",
         "profileUrl": "https://github.com/reactvideoeditor"
       },
-      "title": "Remotion Templates by RVE · 界面演示",
+      "title": "RVE 模块化动效组件合集",
       "originalName": "remotion-templates",
       "summary": "Free Remotion Effects & Animations",
       "framework": "web-animation",
@@ -662,14 +556,122 @@
         "kind": "none",
         "note": "源仓库未提供预渲染 MP4/GIF，已纳入渲染队列（支持在装有 FFmpeg 的环境或 GitHub Actions 中自动渲染预览）。"
       },
-      "remixPrompt": "请基于开源动效模板「Remotion Templates by RVE · 界面演示」（https://github.com/reactvideoeditor/remotion-templates）进行内容 Remix，保留原项目的核心视觉质感与节奏结构：\n1. 框架与技术栈：web-animation（TypeScript）\n2. 画面规格：按我的目标发布平台调整（16:9 横屏 / 9:16 竖屏）\n4. 可直接调整的参数 / 变量：\n- 请先扫描仓库入口文件与配置文件中的文案、配色及时间轴常量\n请先拉取/读取该模板结构，然后按我下面提供的新文案、配色和素材直接替换内容并生成可预览版本：\n- 新主题/文案：【在这里填入你的内容】\n- 品牌主色/字体：【保留默认或填入你的配色】\n- 目标输出：【横屏 1080p / 竖屏 9:16 / 无字幕干净版】",
+      "remixPrompt": "请直接使用开源动效模板「RVE 模块化动效组件合集」（https://github.com/reactvideoeditor/remotion-templates）完成内容 Remix，保留原项目的核心视觉质感与节奏结构：\n1. 框架与技术栈：web-animation（TypeScript）\n2. 画面规格：保持原模板默认画幅比例\n4. 内置可调参数 / 变量：\n- 请先扫描仓库入口文件与配置文件中的文案、配色及时间轴常量\n请先克隆仓库并验证本地可运行，将所有可替换文案与品牌主色抽离为清晰的顶部配置常量，保留原有动效曲线与节奏结构，然后输出预览启动方式。",
       "commands": {
         "install": "npm install",
         "dev": "npm run dev"
       },
       "summarizedBy": "rule",
       "repoUpdatedAt": "2026-04-21T04:01:10Z",
-      "ingestedAt": "2026-11-30T07:31:50.148Z"
+      "ingestedAt": "2026-11-30T08:00:09.627Z"
+    },
+    {
+      "slug": "remotion-dev--template-code-hike",
+      "repoFullName": "remotion-dev/template-code-hike",
+      "repoUrl": "https://github.com/remotion-dev/template-code-hike",
+      "homepage": "https://www.remotion.dev/templates/code-hike",
+      "author": {
+        "login": "remotion-dev",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/85344006?v=4",
+        "profileUrl": "https://github.com/remotion-dev"
+      },
+      "title": "Code Hike 代码平滑过渡演示模板",
+      "originalName": "template-code-hike",
+      "summary": "Beautiful code snippet animations；内置 6 项结构化可调参数。",
+      "framework": "remotion",
+      "techStack": [
+        "Remotion",
+        "React",
+        "Zod Schema",
+        "TypeScript"
+      ],
+      "categories": [
+        "界面演示"
+      ],
+      "styleTags": [
+        "暗黑科技",
+        "Remotion"
+      ],
+      "height": 1080,
+      "fps": 30,
+      "license": null,
+      "stars": 225,
+      "defaultBranch": "main",
+      "entryFiles": [
+        "remotion.config.ts",
+        "src/Root.tsx",
+        "package.json",
+        "src/CodeTransition.tsx",
+        "src/Main.tsx",
+        "src/ProgressBar.tsx"
+      ],
+      "variables": [
+        {
+          "id": "steps",
+          "type": "string",
+          "label": "steps",
+          "defaultValue": "null"
+        },
+        {
+          "id": "themeColors",
+          "type": "string",
+          "label": "themeColors",
+          "defaultValue": "null"
+        },
+        {
+          "id": "theme",
+          "type": "string",
+          "label": "theme",
+          "defaultValue": "github-dark\" as const"
+        },
+        {
+          "id": "codeWidth",
+          "type": "string",
+          "label": "codeWidth",
+          "defaultValue": "null"
+        },
+        {
+          "id": "width",
+          "type": "string",
+          "label": "width",
+          "defaultValue": "{"
+        },
+        {
+          "id": "type",
+          "type": "string",
+          "label": "type",
+          "defaultValue": "auto"
+        }
+      ],
+      "compositions": [
+        {
+          "id": "Main",
+          "name": "Main",
+          "fps": 30,
+          "height": 1080
+        }
+      ],
+      "tracks": {
+        "hasCaptions": false,
+        "hasAudio": false,
+        "audioFiles": [],
+        "customFonts": []
+      },
+      "media": {
+        "status": "pending_render",
+        "kind": "none",
+        "renderCommand": "npm run build  # remotion bundle",
+        "note": "源仓库未提供预渲染 MP4/GIF，已纳入渲染队列（支持在装有 FFmpeg 的环境或 GitHub Actions 中自动渲染预览）。"
+      },
+      "remixPrompt": "请直接使用开源动效模板「Code Hike 代码平滑过渡演示模板」（https://github.com/remotion-dev/template-code-hike）完成内容 Remix，保留原项目的核心视觉质感与节奏结构：\n1. 框架与技术栈：remotion（Remotion / React / Zod Schema / TypeScript）\n2. 画面规格：保持原模板默认画幅比例\n3. 合成/组件入口：`Main`\n4. 内置可调参数 / 变量：\n- `steps` (string, 默认值: \"null\"): steps\n- `themeColors` (string, 默认值: \"null\"): themeColors\n- `theme` (string, 默认值: \"github-dark\\\" as const\"): theme\n- `codeWidth` (string, 默认值: \"null\"): codeWidth\n- `width` (string, 默认值: \"{\"): width\n- `type` (string, 默认值: \"auto\"): type\n请先克隆仓库并验证本地可运行，将所有可替换文案与品牌主色抽离为清晰的顶部配置常量，保留原有动效曲线与节奏结构，然后输出预览启动方式。",
+      "commands": {
+        "install": "npm install",
+        "dev": "npm run dev  # remotion studio",
+        "render": "npm run build  # remotion bundle"
+      },
+      "summarizedBy": "rule",
+      "repoUpdatedAt": "2026-11-23T09:58:05Z",
+      "ingestedAt": "2026-11-30T08:00:06.773Z"
     }
   ]
 }
