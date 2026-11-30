@@ -1,0 +1,685 @@
+{
+  "version": 1,
+  "updatedAt": "2026-11-30T04:31:34.163Z",
+  "items": [
+    {
+      "slug": "nolangz--popup-book-constraints",
+      "repoFullName": "nolangz/popup-book-constraints",
+      "repoUrl": "https://github.com/nolangz/popup-book-constraints",
+      "homepage": null,
+      "author": {
+        "login": "nolangz",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/64394910?v=4",
+        "profileUrl": "https://github.com/nolangz"
+      },
+      "title": "立体书定格动效 · 多维约束纸艺展开模板",
+      "originalName": "popup-book-constraints",
+      "summary": "为一段中文口播 SRT（#64–#79，原片 00:02:04,500 → 00:02:42,700）做 38.2 s 的定格动画（stop-motion）插片， 帮助观众理解这段话，同时富有创意。用户原话：\"为这个srt做一段视频，用定格风格来做，让观众更好地理解这段话，同时富；内置 6 项结构化可调参数。",
+      "creativeIntent": "为一段中文口播 SRT（#64–#79，原片 00:02:04,500 → 00:02:42,700）做 38.2 s 的定格动画（stop-motion）插片， 帮助观众理解这段话，同时富有创意。用户原话：\"为这个srt做一段视频，用定格风格来做，让观众更好地理解这段话，同时富有创意\"。 选定概念 ⑤ 立体书 ——「脱颖而出」就是字面意思：从纸面上立起来。 和 Gemini 一轮轮对话，每轮产出一页，五页装订成一本带五个拉条的立体书；每拉一条约束，就立起一层 （世界观·故事 / 时间跨度 / 时代背景 / 画面风格 / 节奏·声音）；最后满桌平平的灰色打印纸里，只有这本书立了起来。 画面时间严格对齐 SRT（t=0 = 原片 00",
+      "framework": "hyperframes",
+      "techStack": [
+        "HyperFrames",
+        "Three.js",
+        "GSAP",
+        "Canvas / WebGL",
+        "JavaScript"
+      ],
+      "categories": [
+        "叙事插片",
+        "动态字幕/排版",
+        "音频可视化",
+        "3D / WebGL"
+      ],
+      "styleTags": [
+        "定格纸艺",
+        "立体 3D",
+        "字幕烧录",
+        "HyperFrames"
+      ],
+      "aspectRatio": "16:9",
+      "width": 1920,
+      "height": 1080,
+      "durationSec": 38.2,
+      "fps": 12,
+      "language": "zh-CN",
+      "license": null,
+      "stars": 8,
+      "defaultBranch": "main",
+      "entryFiles": [
+        "hyperframes.json",
+        "index.html",
+        "BRIEF.md",
+        "src/scene.js",
+        "src/timeline.js",
+        "compositions/captions.html",
+        "package.json"
+      ],
+      "variables": [
+        {
+          "id": "captions",
+          "type": "boolean",
+          "label": "字幕（烧进画面）",
+          "defaultValue": true
+        },
+        {
+          "id": "fps",
+          "type": "enum",
+          "label": "TIME · 定格帧率",
+          "defaultValue": "12",
+          "options": [
+            {
+              "value": "8",
+              "label": "8 fps"
+            },
+            {
+              "value": "12",
+              "label": "12 fps（一拍二）"
+            },
+            {
+              "value": "24",
+              "label": "24 fps（逐帧）"
+            }
+          ]
+        },
+        {
+          "id": "jitter",
+          "type": "number",
+          "label": "SPACE · 手放位移",
+          "defaultValue": 1,
+          "min": 0,
+          "max": 2,
+          "step": 0.05
+        },
+        {
+          "id": "boil",
+          "type": "number",
+          "label": "FORM · 边缘颤动",
+          "defaultValue": 1,
+          "min": 0,
+          "max": 2,
+          "step": 0.05
+        },
+        {
+          "id": "matter",
+          "type": "number",
+          "label": "MATTER · 颗粒",
+          "defaultValue": 1,
+          "min": 0,
+          "max": 2,
+          "step": 0.05
+        },
+        {
+          "id": "flicker",
+          "type": "number",
+          "label": "LIGHT · 曝光闪烁",
+          "defaultValue": 1,
+          "min": 0,
+          "max": 2,
+          "step": 0.05
+        }
+      ],
+      "compositions": [
+        {
+          "id": "main",
+          "name": "main",
+          "durationSec": 38.2,
+          "width": 1920,
+          "height": 1080
+        },
+        {
+          "id": "captions",
+          "name": "captions",
+          "durationSec": 38.2,
+          "width": 1920,
+          "height": 1080,
+          "sourceFile": "compositions/captions.html",
+          "trackKind": "captions"
+        }
+      ],
+      "tracks": {
+        "hasCaptions": true,
+        "hasAudio": true,
+        "audioFiles": [
+          "assets/audio/foley.wav",
+          "assets/audio/mix.wav",
+          "assets/audio/musicbox.wav"
+        ],
+        "customFonts": [
+          "assets/fonts/LongCang-400.woff2",
+          "assets/fonts/NotoSerifSC-500.woff2",
+          "assets/fonts/NotoSerifSC-900.woff2",
+          "assets/fonts/SpecialElite-400.woff2"
+        ]
+      },
+      "media": {
+        "status": "pending_render",
+        "kind": "none",
+        "renderCommand": "npm run render  # npx --yes hyperframes@0.8.64 render",
+        "note": "源仓库未提供预渲染 MP4/GIF，已纳入渲染队列（支持在装有 FFmpeg 的环境或 GitHub Actions 中自动渲染预览）。"
+      },
+      "remixPrompt": "请基于开源动效模板「立体书定格动效 · 多维约束纸艺展开模板」（https://github.com/nolangz/popup-book-constraints）进行内容 Remix，保留原项目的核心视觉质感与节奏结构：\n1. 框架与技术栈：hyperframes（HyperFrames / Three.js / GSAP / Canvas / WebGL / JavaScript）\n2. 画面规格：1920×1080，时长约 38.2s\n3. 合成/组件入口：`main`、`captions`\n4. 可直接调整的参数 / 变量：\n- `captions` (boolean, 默认值: true): 字幕（烧进画面）\n- `fps` (enum, 默认值: \"12\"): TIME · 定格帧率\n- `jitter` (number, 默认值: 1): SPACE · 手放位移\n- `boil` (number, 默认值: 1): FORM · 边缘颤动\n- `matter` (number, 默认值: 1): MATTER · 颗粒\n- `flicker` (number, 默认值: 1): LIGHT · 曝光闪烁\n请先拉取/读取该模板结构，然后按我下面提供的新文案、配色和素材直接替换内容并生成可预览版本：\n- 新主题/文案：【在这里填入你的内容】\n- 品牌主色/字体：【保留默认或填入你的配色】\n- 目标输出：【横屏 1080p / 竖屏 9:16 / 无字幕干净版】",
+      "commands": {
+        "install": "npm install",
+        "dev": "npm run dev  # npx --yes hyperframes@0.8.64 preview",
+        "render": "npm run render  # npx --yes hyperframes@0.8.64 render"
+      },
+      "summarizedBy": "rule",
+      "repoUpdatedAt": "2026-09-24T09:35:17Z",
+      "ingestedAt": "2026-11-30T04:31:24.653Z"
+    },
+    {
+      "slug": "remotion-dev--template-tiktok",
+      "repoFullName": "remotion-dev/template-tiktok",
+      "repoUrl": "https://github.com/remotion-dev/template-tiktok",
+      "homepage": "https://remotion.dev/templates/tiktok",
+      "author": {
+        "login": "remotion-dev",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/85344006?v=4",
+        "profileUrl": "https://github.com/remotion-dev"
+      },
+      "title": "Template Tiktok · 动态字幕/排版",
+      "originalName": "template-tiktok",
+      "summary": "Generate TikTok-style captions with Whisper.cpp；内置 1 项结构化可调参数。",
+      "framework": "remotion",
+      "techStack": [
+        "Remotion",
+        "React",
+        "Zod Schema",
+        "TypeScript",
+        "Captions"
+      ],
+      "categories": [
+        "动态字幕/排版",
+        "品牌片头",
+        "组件模板库"
+      ],
+      "styleTags": [
+        "暗黑科技",
+        "字幕烧录",
+        "Remotion"
+      ],
+      "aspectRatio": "9:16",
+      "width": 1080,
+      "height": 1920,
+      "license": null,
+      "stars": 309,
+      "defaultBranch": "main",
+      "entryFiles": [
+        "remotion.config.ts",
+        "src/Root.tsx",
+        "package.json",
+        "src/CaptionedVideo/NoCaptionFile.tsx",
+        "src/CaptionedVideo/Page.tsx",
+        "src/CaptionedVideo/SubtitlePage.tsx"
+      ],
+      "variables": [
+        {
+          "id": "src",
+          "type": "string",
+          "label": "src",
+          "defaultValue": "staticFile(\"sample-video.mp4\")"
+        }
+      ],
+      "compositions": [
+        {
+          "id": "CaptionedVideo",
+          "name": "CaptionedVideo",
+          "width": 1080,
+          "height": 1920
+        }
+      ],
+      "tracks": {
+        "hasCaptions": true,
+        "hasAudio": false,
+        "audioFiles": [],
+        "customFonts": [
+          "public/theboldfont.ttf"
+        ]
+      },
+      "media": {
+        "status": "ready",
+        "kind": "gif",
+        "localPath": "/media/remotion-dev--template-tiktok.gif",
+        "sourceUrl": "https://github.com/remotion-dev/logo/raw/main/animated-logo-banner-light.gif",
+        "renderCommand": "npm run build  # remotion bundle",
+        "note": "已从源仓库自动采集动态预览 GIF并缓存至本地。"
+      },
+      "remixPrompt": "请基于开源动效模板「Template Tiktok · 动态字幕/排版」（https://github.com/remotion-dev/template-tiktok）进行内容 Remix，保留原项目的核心视觉质感与节奏结构：\n1. 框架与技术栈：remotion（Remotion / React / Zod Schema / TypeScript / Captions）\n2. 画面规格：1080×1920\n3. 合成/组件入口：`CaptionedVideo`\n4. 可直接调整的参数 / 变量：\n- `src` (string, 默认值: \"staticFile(\\\"sample-video.mp4\\\")\"): src\n请先拉取/读取该模板结构，然后按我下面提供的新文案、配色和素材直接替换内容并生成可预览版本：\n- 新主题/文案：【在这里填入你的内容】\n- 品牌主色/字体：【保留默认或填入你的配色】\n- 目标输出：【横屏 1080p / 竖屏 9:16 / 无字幕干净版】",
+      "commands": {
+        "install": "npm install",
+        "dev": "npm run dev  # remotion studio",
+        "render": "npm run build  # remotion bundle"
+      },
+      "summarizedBy": "rule",
+      "repoUpdatedAt": "2026-11-24T17:20:25Z",
+      "ingestedAt": "2026-11-30T04:31:26.803Z"
+    },
+    {
+      "slug": "remotion-dev--template-audiogram",
+      "repoFullName": "remotion-dev/template-audiogram",
+      "repoUrl": "https://github.com/remotion-dev/template-audiogram",
+      "homepage": "https://template-audiogram.vercel.app",
+      "author": {
+        "login": "remotion-dev",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/85344006?v=4",
+        "profileUrl": "https://github.com/remotion-dev"
+      },
+      "title": "Remotion Audiogram Template · 动态字幕/排版",
+      "originalName": "template-audiogram",
+      "summary": "A template for making podcast video clips with Remotion；内置 14 项结构化可调参数。",
+      "framework": "remotion",
+      "techStack": [
+        "Remotion",
+        "React",
+        "Zod Schema",
+        "TypeScript",
+        "Captions"
+      ],
+      "categories": [
+        "动态字幕/排版",
+        "数据可视化",
+        "产品演示",
+        "品牌片头"
+      ],
+      "styleTags": [
+        "字幕烧录",
+        "Remotion"
+      ],
+      "aspectRatio": "1:1",
+      "width": 1080,
+      "height": 1080,
+      "license": null,
+      "stars": 279,
+      "defaultBranch": "main",
+      "entryFiles": [
+        "remotion.config.ts",
+        "src/Root.tsx",
+        "package.json",
+        "src/Audiogram/AudioVizContainer.tsx",
+        "src/Audiogram/Captions.tsx",
+        "src/Audiogram/Main.tsx"
+      ],
+      "variables": [
+        {
+          "id": "audioFileUrl",
+          "type": "string",
+          "label": "audioFileUrl",
+          "defaultValue": "staticFile(\"dialogue.wav\")"
+        },
+        {
+          "id": "titleColor",
+          "type": "string",
+          "label": "titleColor",
+          "defaultValue": "rgba(186"
+        },
+        {
+          "id": "captions",
+          "type": "string",
+          "label": "captions",
+          "defaultValue": "null"
+        },
+        {
+          "id": "captionsFileName",
+          "type": "string",
+          "label": "captionsFileName",
+          "defaultValue": "staticFile(\"captions.json\")"
+        },
+        {
+          "id": "onlyDisplayCurrentSentence",
+          "type": "boolean",
+          "label": "onlyDisplayCurrentSentence",
+          "defaultValue": true
+        },
+        {
+          "id": "captionsTextColor",
+          "type": "string",
+          "label": "captionsTextColor",
+          "defaultValue": "rgba(255"
+        },
+        {
+          "id": "visualizer",
+          "type": "string",
+          "label": "visualizer",
+          "defaultValue": "{"
+        },
+        {
+          "id": "type",
+          "type": "string",
+          "label": "type",
+          "defaultValue": "oscilloscope"
+        },
+        {
+          "id": "color",
+          "type": "color",
+          "label": "color",
+          "defaultValue": "#F4B941"
+        },
+        {
+          "id": "numberOfSamples",
+          "type": "string",
+          "label": "numberOfSamples",
+          "defaultValue": "64"
+        },
+        {
+          "id": "windowInSeconds",
+          "type": "number",
+          "label": "windowInSeconds",
+          "defaultValue": 0.1
+        },
+        {
+          "id": "posterization",
+          "type": "number",
+          "label": "posterization",
+          "defaultValue": 3
+        },
+        {
+          "id": "amplitude",
+          "type": "number",
+          "label": "amplitude",
+          "defaultValue": 4
+        },
+        {
+          "id": "padding",
+          "type": "number",
+          "label": "padding",
+          "defaultValue": 50
+        }
+      ],
+      "compositions": [
+        {
+          "id": "Audiogram",
+          "name": "Audiogram",
+          "width": 1080,
+          "height": 1080
+        }
+      ],
+      "tracks": {
+        "hasCaptions": true,
+        "hasAudio": true,
+        "audioFiles": [
+          "public/dialogue.wav"
+        ],
+        "customFonts": []
+      },
+      "media": {
+        "status": "ready",
+        "kind": "image",
+        "localPath": "/media/remotion-dev--template-audiogram.png",
+        "sourceUrl": "https://github.com/marcusstenbeck/remotion-template-audiogram/raw/main/Promo.png",
+        "renderCommand": "npm run build  # remotion bundle",
+        "note": "已从源仓库自动采集静态预览图并缓存至本地。"
+      },
+      "remixPrompt": "请基于开源动效模板「Remotion Audiogram Template · 动态字幕/排版」（https://github.com/remotion-dev/template-audiogram）进行内容 Remix，保留原项目的核心视觉质感与节奏结构：\n1. 框架与技术栈：remotion（Remotion / React / Zod Schema / TypeScript / Captions）\n2. 画面规格：1080×1080\n3. 合成/组件入口：`Audiogram`\n4. 可直接调整的参数 / 变量：\n- `audioFileUrl` (string, 默认值: \"staticFile(\\\"dialogue.wav\\\")\"): audioFileUrl\n- `titleColor` (string, 默认值: \"rgba(186\"): titleColor\n- `captions` (string, 默认值: \"null\"): captions\n- `captionsFileName` (string, 默认值: \"staticFile(\\\"captions.json\\\")\"): captionsFileName\n- `onlyDisplayCurrentSentence` (boolean, 默认值: true): onlyDisplayCurrentSentence\n- `captionsTextColor` (string, 默认值: \"rgba(255\"): captionsTextColor\n- `visualizer` (string, 默认值: \"{\"): visualizer\n- `type` (string, 默认值: \"oscilloscope\"): type\n请先拉取/读取该模板结构，然后按我下面提供的新文案、配色和素材直接替换内容并生成可预览版本：\n- 新主题/文案：【在这里填入你的内容】\n- 品牌主色/字体：【保留默认或填入你的配色】\n- 目标输出：【横屏 1080p / 竖屏 9:16 / 无字幕干净版】",
+      "commands": {
+        "install": "npm install",
+        "dev": "npm run dev  # remotion studio",
+        "render": "npm run build  # remotion bundle"
+      },
+      "summarizedBy": "rule",
+      "repoUpdatedAt": "2026-11-23T09:57:46Z",
+      "ingestedAt": "2026-11-30T04:31:28.388Z"
+    },
+    {
+      "slug": "remotion-dev--template-code-hike",
+      "repoFullName": "remotion-dev/template-code-hike",
+      "repoUrl": "https://github.com/remotion-dev/template-code-hike",
+      "homepage": "https://www.remotion.dev/templates/code-hike",
+      "author": {
+        "login": "remotion-dev",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/85344006?v=4",
+        "profileUrl": "https://github.com/remotion-dev"
+      },
+      "title": "Template Code Hike · 品牌片头",
+      "originalName": "template-code-hike",
+      "summary": "Beautiful code snippet animations；内置 6 项结构化可调参数。",
+      "framework": "remotion",
+      "techStack": [
+        "Remotion",
+        "React",
+        "Zod Schema",
+        "TypeScript"
+      ],
+      "categories": [
+        "品牌片头",
+        "代码演示",
+        "组件模板库"
+      ],
+      "styleTags": [
+        "暗黑科技",
+        "Remotion"
+      ],
+      "height": 1080,
+      "fps": 30,
+      "license": null,
+      "stars": 225,
+      "defaultBranch": "main",
+      "entryFiles": [
+        "remotion.config.ts",
+        "src/Root.tsx",
+        "package.json",
+        "src/CodeTransition.tsx",
+        "src/Main.tsx",
+        "src/ProgressBar.tsx"
+      ],
+      "variables": [
+        {
+          "id": "steps",
+          "type": "string",
+          "label": "steps",
+          "defaultValue": "null"
+        },
+        {
+          "id": "themeColors",
+          "type": "string",
+          "label": "themeColors",
+          "defaultValue": "null"
+        },
+        {
+          "id": "theme",
+          "type": "string",
+          "label": "theme",
+          "defaultValue": "github-dark\" as const"
+        },
+        {
+          "id": "codeWidth",
+          "type": "string",
+          "label": "codeWidth",
+          "defaultValue": "null"
+        },
+        {
+          "id": "width",
+          "type": "string",
+          "label": "width",
+          "defaultValue": "{"
+        },
+        {
+          "id": "type",
+          "type": "string",
+          "label": "type",
+          "defaultValue": "auto"
+        }
+      ],
+      "compositions": [
+        {
+          "id": "Main",
+          "name": "Main",
+          "fps": 30,
+          "height": 1080
+        }
+      ],
+      "tracks": {
+        "hasCaptions": false,
+        "hasAudio": false,
+        "audioFiles": [],
+        "customFonts": []
+      },
+      "media": {
+        "status": "ready",
+        "kind": "gif",
+        "localPath": "/media/remotion-dev--template-code-hike.gif",
+        "sourceUrl": "https://github.com/remotion-dev/logo/raw/main/animated-logo-banner-light.gif",
+        "renderCommand": "npm run build  # remotion bundle",
+        "note": "已从源仓库自动采集动态预览 GIF并缓存至本地。"
+      },
+      "remixPrompt": "请基于开源动效模板「Template Code Hike · 品牌片头」（https://github.com/remotion-dev/template-code-hike）进行内容 Remix，保留原项目的核心视觉质感与节奏结构：\n1. 框架与技术栈：remotion（Remotion / React / Zod Schema / TypeScript）\n2. 画面规格：按我的目标发布平台调整（16:9 横屏 / 9:16 竖屏）\n3. 合成/组件入口：`Main`\n4. 可直接调整的参数 / 变量：\n- `steps` (string, 默认值: \"null\"): steps\n- `themeColors` (string, 默认值: \"null\"): themeColors\n- `theme` (string, 默认值: \"github-dark\\\" as const\"): theme\n- `codeWidth` (string, 默认值: \"null\"): codeWidth\n- `width` (string, 默认值: \"{\"): width\n- `type` (string, 默认值: \"auto\"): type\n请先拉取/读取该模板结构，然后按我下面提供的新文案、配色和素材直接替换内容并生成可预览版本：\n- 新主题/文案：【在这里填入你的内容】\n- 品牌主色/字体：【保留默认或填入你的配色】\n- 目标输出：【横屏 1080p / 竖屏 9:16 / 无字幕干净版】",
+      "commands": {
+        "install": "npm install",
+        "dev": "npm run dev  # remotion studio",
+        "render": "npm run build  # remotion bundle"
+      },
+      "summarizedBy": "rule",
+      "repoUpdatedAt": "2026-11-23T09:58:05Z",
+      "ingestedAt": "2026-11-30T04:31:29.670Z"
+    },
+    {
+      "slug": "che1008611--jinghong-30s",
+      "repoFullName": "che1008611/jinghong-30s",
+      "repoUrl": "https://github.com/che1008611/jinghong-30s",
+      "homepage": null,
+      "author": {
+        "login": "che1008611",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/138175090?v=4",
+        "profileUrl": "https://github.com/che1008611"
+      },
+      "title": "惊鸿一面 - 30s 试片",
+      "originalName": "jinghong-30s",
+      "summary": "惊鸿一面 30 秒手绘风 MV 试片 - HyperFrames / Canvas 2D",
+      "framework": "hyperframes",
+      "techStack": [
+        "HyperFrames",
+        "GSAP",
+        "JavaScript"
+      ],
+      "categories": [
+        "代码演示",
+        "3D / WebGL"
+      ],
+      "styleTags": [
+        "HyperFrames"
+      ],
+      "aspectRatio": "16:9",
+      "width": 1920,
+      "height": 1080,
+      "durationSec": 30,
+      "language": "zh-CN",
+      "license": "MIT",
+      "stars": 0,
+      "defaultBranch": "main",
+      "entryFiles": [
+        "hyperframes.json",
+        "index.html",
+        "package.json",
+        "src/cast.js",
+        "src/clawd.js",
+        "src/ink.js"
+      ],
+      "variables": [],
+      "compositions": [
+        {
+          "id": "main",
+          "name": "main",
+          "durationSec": 30,
+          "width": 1920,
+          "height": 1080
+        },
+        {
+          "id": "ch1",
+          "name": "ch1",
+          "durationSec": 30,
+          "width": 1920,
+          "height": 1080,
+          "sourceFile": "compositions/ch1.html"
+        },
+        {
+          "id": "wipes",
+          "name": "wipes",
+          "durationSec": 30,
+          "width": 1920,
+          "height": 1080,
+          "sourceFile": "compositions/wipes.html"
+        }
+      ],
+      "tracks": {
+        "hasCaptions": false,
+        "hasAudio": true,
+        "audioFiles": [],
+        "customFonts": [
+          "assets/fonts/ArchivoBlack.woff2",
+          "assets/fonts/Fredoka.woff2",
+          "assets/fonts/JetBrainsMono.woff2",
+          "assets/fonts/LeagueGothic.woff2",
+          "assets/fonts/NotoSansSC-sub.woff2",
+          "assets/fonts/Yellowtail.woff2"
+        ]
+      },
+      "media": {
+        "status": "ready",
+        "kind": "image",
+        "localPath": "/media/che1008611--jinghong-30s.webp",
+        "sourceUrl": "https://raw.githubusercontent.com/che1008611/jinghong-30s/main/examples/readme-preview.webp",
+        "renderCommand": "npm run render  # npx --yes hyperframes@0.8.91 render",
+        "note": "已从源仓库自动采集静态预览图并缓存至本地。"
+      },
+      "remixPrompt": "请基于开源动效模板「惊鸿一面 - 30s 试片」（https://github.com/che1008611/jinghong-30s）进行内容 Remix，保留原项目的核心视觉质感与节奏结构：\n1. 框架与技术栈：hyperframes（HyperFrames / GSAP / JavaScript）\n2. 画面规格：1920×1080，时长约 30s\n3. 合成/组件入口：`main`、`ch1`、`wipes`\n4. 可直接调整的参数 / 变量：\n- 请先扫描仓库入口文件与配置文件中的文案、配色及时间轴常量\n请先拉取/读取该模板结构，然后按我下面提供的新文案、配色和素材直接替换内容并生成可预览版本：\n- 新主题/文案：【在这里填入你的内容】\n- 品牌主色/字体：【保留默认或填入你的配色】\n- 目标输出：【横屏 1080p / 竖屏 9:16 / 无字幕干净版】",
+      "commands": {
+        "install": "npm install",
+        "dev": "npm run dev  # npx --yes hyperframes@0.8.91 preview",
+        "render": "npm run render  # npx --yes hyperframes@0.8.91 render"
+      },
+      "summarizedBy": "rule",
+      "repoUpdatedAt": "2026-11-30T03:59:17Z",
+      "ingestedAt": "2026-11-30T04:31:33.275Z"
+    },
+    {
+      "slug": "reactvideoeditor--remotion-templates",
+      "repoFullName": "reactvideoeditor/remotion-templates",
+      "repoUrl": "https://github.com/reactvideoeditor/remotion-templates",
+      "homepage": "https://www.reactvideoeditor.com/remotion-templates",
+      "author": {
+        "login": "reactvideoeditor",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/187590747?v=4",
+        "profileUrl": "https://github.com/reactvideoeditor"
+      },
+      "title": "Remotion Templates by RVE · 数据可视化",
+      "originalName": "remotion-templates",
+      "summary": "Free Remotion Effects & Animations",
+      "framework": "web-animation",
+      "techStack": [
+        "TypeScript"
+      ],
+      "categories": [
+        "数据可视化",
+        "产品演示",
+        "组件模板库"
+      ],
+      "styleTags": [
+        "丝滑缓动"
+      ],
+      "license": null,
+      "stars": 310,
+      "defaultBranch": "main",
+      "entryFiles": [],
+      "variables": [],
+      "compositions": [],
+      "tracks": {
+        "hasCaptions": false,
+        "hasAudio": false,
+        "audioFiles": [],
+        "customFonts": []
+      },
+      "media": {
+        "status": "pending_render",
+        "kind": "none",
+        "note": "源仓库未提供预渲染 MP4/GIF，已纳入渲染队列（支持在装有 FFmpeg 的环境或 GitHub Actions 中自动渲染预览）。"
+      },
+      "remixPrompt": "请基于开源动效模板「Remotion Templates by RVE · 数据可视化」（https://github.com/reactvideoeditor/remotion-templates）进行内容 Remix，保留原项目的核心视觉质感与节奏结构：\n1. 框架与技术栈：web-animation（TypeScript）\n2. 画面规格：按我的目标发布平台调整（16:9 横屏 / 9:16 竖屏）\n4. 可直接调整的参数 / 变量：\n- 请先扫描仓库入口文件与配置文件中的文案、配色及时间轴常量\n请先拉取/读取该模板结构，然后按我下面提供的新文案、配色和素材直接替换内容并生成可预览版本：\n- 新主题/文案：【在这里填入你的内容】\n- 品牌主色/字体：【保留默认或填入你的配色】\n- 目标输出：【横屏 1080p / 竖屏 9:16 / 无字幕干净版】",
+      "commands": {
+        "install": "npm install",
+        "dev": "npm run dev"
+      },
+      "summarizedBy": "rule",
+      "repoUpdatedAt": "2026-04-21T04:01:10Z",
+      "ingestedAt": "2026-11-30T04:31:30.526Z"
+    }
+  ]
+}
