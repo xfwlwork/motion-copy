@@ -1,9 +1,9 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { GitHubRepoSnapshot } from "../github";
+import type { GitHubRepoSnapshot } from "./github";
 import type { TemplateMedia } from "@/types/template";
 
-const MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024; // 25 MB 上限，避免误下超大原片
+const MAX_DOWNLOAD_BYTES = 10 * 1024 * 1024; // 本地 Git 仓库仅缓存 <= 10MB 的轻量预览，更大文件走 external_only 直链播放（生产可切 R2）
 const MEDIA_DIR = path.join(process.cwd(), "public", "media");
 
 interface MediaCandidate {
@@ -195,7 +195,8 @@ export async function captureTemplateMedia(
       if (!detected) continue;
 
       const buffer = Buffer.from(await res.arrayBuffer());
-      if (buffer.byteLength === 0 || buffer.byteLength > MAX_DOWNLOAD_BYTES) {
+      // 跳过空文件、Git LFS 指针文本（通常 ~130B）或异常过小响应
+      if (buffer.byteLength < 2048 || buffer.byteLength > MAX_DOWNLOAD_BYTES) {
         continue;
       }
 

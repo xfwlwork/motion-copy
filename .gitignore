@@ -3,6 +3,8 @@ node_modules/
 .next/
 out/
 dist/
+next-env.d.ts
+*.tsbuildinfo
 
 # 环境变量
 .env

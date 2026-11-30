@@ -14,6 +14,7 @@ async function main() {
     console.log(`\n[MotionCopy] 正在抓取并抽取：${input}`);
     try {
       const record = await ingestGitHubRepo(input);
+      if (!record) continue;
       console.log(
         `  ✓ 成功：${record.title} | 框架: ${record.framework} | 变量: ${record.variables.length} | 媒体状态: ${record.media.status} (${record.media.kind})`
       );

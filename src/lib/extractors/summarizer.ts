@@ -120,7 +120,15 @@ function buildRuleSummary(input: SummaryInput): SummaryOutput {
   const { categories, styleTags } = inferCategoriesAndStyles(input);
 
   // 生成简洁可读的中文/双语总结标题
-  let title = rawHeading || repo.name;
+  const isGenericHeading =
+    !rawHeading || /^remotion video$/i.test(rawHeading) || rawHeading.length < 3;
+  const displayName = isGenericHeading
+    ? repo.name
+        .replace(/[-_]+/g, " ")
+        .replace(/\b\w/g, (c) => c.toUpperCase())
+    : rawHeading;
+
+  let title = displayName;
   if (repo.full_name.toLowerCase() === "nolangz/popup-book-constraints") {
     title = "立体书定格动效 · 多维约束纸艺展开模板";
   } else if (!/[\u4e00-\u9fa5]/.test(title)) {

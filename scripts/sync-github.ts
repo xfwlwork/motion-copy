@@ -6,22 +6,27 @@ import type { TemplateRecord } from "../src/types/template";
 /**
  * 定时自动发现与同步脚本（支持本地运行与 GitHub Actions Cron）
  * 策略：
- * 1. 始终保持种子高质量案例同步更新（如 nolangz/popup-book-constraints）
- * 2. 通过 GitHub Search API 自动发现最新开源的 HyperFrames / Remotion / Vibe Motion 模板
+ * 1. 保持高质量种子开源动效模板持续同步（包含用户提供的 HyperFrames 真实案例）
+ * 2. 通过精确 GitHub Search Query 自动发现最新开源的 HyperFrames / Remotion / Motion Canvas 模板
+ * 3. 通过 isQualifiedMotionTemplate 过滤非动效模板噪声
  */
 const SEED_REPOS = [
   "nolangz/popup-book-constraints",
+  "remotion-dev/template-tiktok",
+  "remotion-dev/template-audiogram",
+  "remotion-dev/template-code-hike",
+  "reactvideoeditor/remotion-templates",
 ];
 
 const DISCOVERY_QUERIES = [
-  'hyperframes composition OR "hyperframes.json" in:readme,description',
-  '"remotion" template OR showcase stars:>30 pushed:>2025-01-01',
-  '"vibe-motion" OR "vibe motion" remotion OR animation stars:>5',
+  '"hyperframes.heygen.com" in:readme',
+  'topic:remotion template OR animation stars:>20',
+  'topic:motion-canvas template OR animation stars:>10',
 ];
 
 async function main() {
-  const limitArg = Number(process.env.SYNC_LIMIT ?? "6");
-  const maxRepos = Number.isFinite(limitArg) && limitArg > 0 ? limitArg : 6;
+  const limitArg = Number(process.env.SYNC_LIMIT ?? "8");
+  const maxRepos = Number.isFinite(limitArg) && limitArg > 0 ? limitArg : 8;
 
   const candidateSet = new Set<string>(SEED_REPOS);
 
@@ -46,9 +51,16 @@ async function main() {
   for (const fullName of candidateSet) {
     console.log(`[Sync] 抽取仓库：${fullName}`);
     try {
-      const record = await ingestGitHubRepo(fullName);
+      const isSeed = SEED_REPOS.includes(fullName);
+      const record = await ingestGitHubRepo(fullName, {
+        requireQualified: !isSeed,
+      });
+      if (!record) {
+        console.log(`  - 过滤非动效模板噪声：${fullName}`);
+        continue;
+      }
       console.log(
-        `  ✓ ${record.title} (${record.framework}, media=${record.media.status}/${record.media.kind})`
+        `  ✓ ${record.title} (${record.framework}, vars=${record.variables.length}, comps=${record.compositions.length}, media=${record.media.status}/${record.media.kind})`
       );
       ingested.push(record);
     } catch (err) {

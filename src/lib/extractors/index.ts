@@ -28,13 +28,8 @@ function computeAspectRatio(width?: number, height?: number): string | undefined
 export function detectFramework(snapshot: GitHubRepoSnapshot): MotionFramework {
   const paths = new Set(snapshot.tree.map((e) => e.path.toLowerCase()));
   const pkg = (snapshot.files["package.json"] ?? "").toLowerCase();
-  const readme = (
-    snapshot.files["README.md"] ??
-    snapshot.files["readme.md"] ??
-    ""
-  ).toLowerCase();
 
-  if (paths.has("hyperframes.json") || pkg.includes("hyperframes")) {
+  if (paths.has("hyperframes.json") || /["']hyperframes["']|hyperframes@/i.test(pkg)) {
     return "hyperframes";
   }
   if (
@@ -45,13 +40,39 @@ export function detectFramework(snapshot: GitHubRepoSnapshot): MotionFramework {
   ) {
     return "remotion";
   }
-  if (pkg.includes("@motion-canvas/core") || readme.includes("motion canvas")) {
+  if (pkg.includes('"@motion-canvas/core"') || pkg.includes('"@motion-canvas/2d"')) {
     return "motion-canvas";
   }
-  if (pkg.includes('"three"') || readme.includes("three.js")) {
+  if (pkg.includes('"three"') || snapshot.tree.some((t) => /three\.module\.js$/i.test(t.path))) {
     return "threejs";
   }
   return "web-animation";
+}
+
+/**
+ * 定时自动发现时的准入校验：过滤 awesome 列表、个人主页、纯技能文档等噪声仓库
+ */
+export function isQualifiedMotionRepo(
+  repoFullName: string,
+  framework: MotionFramework
+): boolean {
+  const nameLower = repoFullName.toLowerCase();
+  if (/(^|\/)(awesome-|skills$|dotfiles)/.test(nameLower)) {
+    return false;
+  }
+  const [owner, repo] = nameLower.split("/");
+  if (owner && repo && owner === repo) {
+    return false;
+  }
+  return (
+    framework === "hyperframes" ||
+    framework === "remotion" ||
+    framework === "motion-canvas"
+  );
+}
+
+export function isQualifiedMotionTemplate(record: TemplateRecord): boolean {
+  return isQualifiedMotionRepo(record.repoFullName, record.framework);
 }
 
 function extractGeneric(snapshot: GitHubRepoSnapshot): FrameworkExtraction {
@@ -111,11 +132,18 @@ function collectEntryFiles(snapshot: GitHubRepoSnapshot): string[] {
 /**
  * 端到端抽取单个 GitHub 仓库为结构化 TemplateRecord（含预览媒体采集）
  */
-export async function ingestGitHubRepo(input: string): Promise<TemplateRecord> {
+export async function ingestGitHubRepo(
+  input: string,
+  options?: { requireQualified?: boolean }
+): Promise<TemplateRecord | null> {
   const snapshot = await fetchRepoSnapshot(input);
   const { repo } = snapshot;
   const slug = toTemplateSlug(repo.full_name);
   const framework = detectFramework(snapshot);
+
+  if (options?.requireQualified && !isQualifiedMotionRepo(repo.full_name, framework)) {
+    return null;
+  }
 
   const extracted =
     framework === "hyperframes"
