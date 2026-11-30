@@ -1,0 +1,52 @@
+name: Sync Vibe Motion Templates
+
+on:
+  schedule:
+    # 每天 UTC 02:00（北京时间 10:00）自动搜索并同步最新 GitHub 开源动效模板
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+    inputs:
+      sync_limit:
+        description: "本次最多抓取仓库数量"
+        required: false
+        default: "12"
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run GitHub discovery & structured extraction
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          LLM_API_BASE_URL: ${{ secrets.LLM_API_BASE_URL }}
+          LLM_MODEL: ${{ secrets.LLM_MODEL }}
+          SYNC_LIMIT: ${{ github.event.inputs.sync_limit || '12' }}
+        run: npm run sync:github
+
+      - name: Commit updated templates and preview media
+        run: |
+          git config user.name "motioncopy-bot"
+          git config user.email "bot@motioncopy.local"
+          git add data/templates.json public/media/
+          if git diff --cached --quiet; then
+            echo "No template updates detected."
+          else
+            git commit -m "chore(data): scheduled GitHub template sync"
+            git push
+          fi
