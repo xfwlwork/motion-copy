@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from ..auth import require_permissions, serialize_user
@@ -135,6 +137,16 @@ def _serialize_schedule(s: CrawlerSchedule) -> CrawlerScheduleOut:
     )
 
 
+def _paginate_query(query, page: int, page_size: int):
+    """通用数据库层分页查询，自动校正越界页码"""
+    total = query.count()
+    total_pages = max(1, math.ceil(total / page_size)) if total > 0 else 1
+    safe_page = min(max(1, page), total_pages)
+    offset = (safe_page - 1) * page_size
+    rows = query.offset(offset).limit(page_size).all()
+    return rows, total, safe_page, page_size, total_pages
+
+
 # ============== 1. 广场内容审核与编辑 ============== #
 
 
@@ -142,22 +154,31 @@ def _serialize_schedule(s: CrawlerSchedule) -> CrawlerScheduleOut:
 def admin_list_templates(
     review_status: str = Query(default="all"),
     q: str = Query(default=""),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=10, ge=1, le=100),
     _admin: User = Depends(require_permissions("templates:review")),
     db: Session = Depends(get_db),
 ):
     query = db.query(Template)
     if review_status and review_status != "all":
         query = query.filter(Template.review_status == review_status)
-    rows = query.order_by(Template.updated_at.desc()).all()
-    items = [serialize_template(r) for r in rows]
+    q_clean = q.strip()
+    if q_clean:
+        like_pat = f"%{q_clean}%"
+        query = query.filter(
+            or_(
+                Template.title.ilike(like_pat),
+                Template.repo_full_name.ilike(like_pat),
+                Template.summary.ilike(like_pat),
+                Template.framework.ilike(like_pat),
+            )
+        )
 
-    q_l = q.strip().lower()
-    if q_l:
-        items = [
-            i
-            for i in items
-            if q_l in f"{i['title']} {i['repoFullName']} {i['summary']}".lower()
-        ]
+    ordered = query.order_by(Template.updated_at.desc())
+    rows, total, safe_page, safe_size, total_pages = _paginate_query(
+        ordered, page, page_size
+    )
+    items = [serialize_template(r) for r in rows]
 
     counts = {
         "all": db.query(Template).count(),
@@ -165,7 +186,14 @@ def admin_list_templates(
         "published": db.query(Template).filter(Template.review_status == "published").count(),
         "rejected": db.query(Template).filter(Template.review_status == "rejected").count(),
     }
-    return {"counts": counts, "total": len(items), "items": items}
+    return {
+        "counts": counts,
+        "total": total,
+        "page": safe_page,
+        "page_size": safe_size,
+        "total_pages": total_pages,
+        "items": items,
+    }
 
 
 @router.patch("/templates/{slug}")
@@ -219,13 +247,39 @@ def admin_delete_template(
 # ============== 2. 用户与权限管理 ============== #
 
 
-@router.get("/users", response_model=list[UserPublic])
+@router.get("/users")
 def admin_list_users(
+    q: str = Query(default=""),
+    role: str = Query(default="all"),
+    membership_tier: str = Query(default="all"),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=10, ge=1, le=100),
     _admin: User = Depends(require_permissions("users:manage")),
     db: Session = Depends(get_db),
 ):
-    rows = db.query(User).order_by(User.created_at.desc()).all()
-    return [serialize_user(u) for u in rows]
+    query = db.query(User)
+    if role and role != "all":
+        query = query.filter(User.role == role)
+    if membership_tier and membership_tier != "all":
+        query = query.filter(User.membership_tier == membership_tier)
+    q_clean = q.strip()
+    if q_clean:
+        like_pat = f"%{q_clean}%"
+        query = query.filter(
+            or_(User.username.ilike(like_pat), User.email.ilike(like_pat))
+        )
+
+    ordered = query.order_by(User.created_at.desc())
+    rows, total, safe_page, safe_size, total_pages = _paginate_query(
+        ordered, page, page_size
+    )
+    return {
+        "total": total,
+        "page": safe_page,
+        "page_size": safe_size,
+        "total_pages": total_pages,
+        "items": [serialize_user(u) for u in rows],
+    }
 
 
 @router.patch("/users/{user_id}", response_model=UserPublic)
@@ -314,24 +368,46 @@ def admin_adjust_user_credits(
 # ============== 3. 采集规则管理 ============== #
 
 
-@router.get("/crawler/rules", response_model=list[CrawlerRuleOut])
+@router.get("/crawler/rules")
 def admin_list_crawler_rules(
+    rule_type: str = Query(default="all"),
+    q: str = Query(default=""),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=10, ge=1, le=100),
     _operator: User = Depends(require_permissions("crawler:manage")),
     db: Session = Depends(get_db),
 ):
-    rows = db.query(CrawlerRule).order_by(CrawlerRule.created_at.desc()).all()
-    return [
-        CrawlerRuleOut(
-            id=r.id,
-            rule_type=r.rule_type,
-            value=r.value,
-            enabled=r.enabled,
-            auto_publish=r.auto_publish,
-            note=r.note,
-            created_at=r.created_at,
+    query = db.query(CrawlerRule)
+    if rule_type and rule_type != "all":
+        query = query.filter(CrawlerRule.rule_type == rule_type)
+    q_clean = q.strip()
+    if q_clean:
+        like_pat = f"%{q_clean}%"
+        query = query.filter(
+            or_(CrawlerRule.value.ilike(like_pat), CrawlerRule.note.ilike(like_pat))
         )
-        for r in rows
-    ]
+    ordered = query.order_by(CrawlerRule.created_at.desc())
+    rows, total, safe_page, safe_size, total_pages = _paginate_query(
+        ordered, page, page_size
+    )
+    return {
+        "total": total,
+        "page": safe_page,
+        "page_size": safe_size,
+        "total_pages": total_pages,
+        "items": [
+            CrawlerRuleOut(
+                id=r.id,
+                rule_type=r.rule_type,
+                value=r.value,
+                enabled=r.enabled,
+                auto_publish=r.auto_publish,
+                note=r.note,
+                created_at=r.created_at,
+            )
+            for r in rows
+        ],
+    }
 
 
 @router.post("/crawler/rules", response_model=CrawlerRuleOut, status_code=status.HTTP_201_CREATED)
@@ -440,13 +516,31 @@ async def admin_run_crawl(
     return _serialize_job(job)
 
 
-@router.get("/crawler/jobs", response_model=list[CrawlJobOut])
+@router.get("/crawler/jobs")
 def admin_list_crawl_jobs(
+    job_status: str = Query(default="all", alias="status"),
+    trigger_type: str = Query(default="all"),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=10, ge=1, le=100),
     _operator: User = Depends(require_permissions("crawler:manage")),
     db: Session = Depends(get_db),
 ):
-    rows = db.query(CrawlJob).order_by(CrawlJob.started_at.desc()).limit(30).all()
-    return [_serialize_job(j) for j in rows]
+    query = db.query(CrawlJob)
+    if job_status and job_status != "all":
+        query = query.filter(CrawlJob.status == job_status)
+    if trigger_type and trigger_type != "all":
+        query = query.filter(CrawlJob.trigger_type == trigger_type)
+    ordered = query.order_by(CrawlJob.started_at.desc())
+    rows, total, safe_page, safe_size, total_pages = _paginate_query(
+        ordered, page, page_size
+    )
+    return {
+        "total": total,
+        "page": safe_page,
+        "page_size": safe_size,
+        "total_pages": total_pages,
+        "items": [_serialize_job(j) for j in rows],
+    }
 
 
 @router.get("/crawler/jobs/{job_id}", response_model=CrawlJobDetailOut)

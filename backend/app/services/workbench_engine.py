@@ -20,7 +20,7 @@ WORKBENCH_TEMPLATES: dict[str, dict[str, Any]] = {
         "width": 1280,
         "height": 720,
         "fps": 24,
-        "defaultAccent": "#C5F038",
+        "defaultAccent": "#2563EB",
         "description": "手工立体书定格质感 + 纸纹微抖动 + 多幕翻转金句，适合观点口播插片与知识类视频。",
         "sampleScript": "约束越多，作品越不平均。在内容泛滥的今天，不要只丢一句笼统的提示词；把世界观、时间跨度、画面风格和声音节奏一层层立起来，你的作品才能从平平无奇的纸面里真正脱颖而出。",
     },
@@ -123,6 +123,29 @@ def adjust_user_credits(
     return log
 
 
+def _smart_split_headline_subtitle(text: str) -> tuple[str, str]:
+    """智能拆分主标题与副标题，避免截断连续英文/数字，也不生硬拼接占位文案"""
+    clean = re.sub(r"\s+", " ", text).strip()
+    if len(clean) <= 16:
+        return clean, ""
+
+    # 优先按中文逗号/顿号/冒号拆成自然的两段
+    split_p = re.split(r"[，,：:、]+", clean, maxsplit=1)
+    if len(split_p) > 1 and split_p[0].strip() and split_p[1].strip():
+        head = split_p[0].strip()
+        sub = split_p[1].strip()
+        if len(head) <= 28:
+            return head, sub[:56]
+
+    # 无标点长句：在 12~18 字符区间寻找不切断英文词/数字的安全断点
+    cut = 16
+    for i in range(min(18, len(clean) - 1), 10, -1):
+        if clean[i] == " " or not (clean[i - 1].isascii() and clean[i - 1].isalnum() and clean[i].isascii() and clean[i].isalnum()):
+            cut = i
+            break
+    return clean[:cut].strip(), clean[cut:].strip()[:56]
+
+
 def build_scene_spec_from_script(
     template_id: str,
     script_text: str,
@@ -132,7 +155,11 @@ def build_scene_spec_from_script(
 ) -> dict[str, Any]:
     """将口播文本/SRT 智能拆分为结构化可编辑分镜 JSON（SceneSpec）"""
     tpl = WORKBENCH_TEMPLATES[template_id]
-    cleaned = re.sub(r"\d+\r?\n\d{2}:\d{2}:\d{2}[,.]\d{3}\s*-->\s*\d{2}:\d{2}:\d{2}[,.]\d{3}", "", script_text)
+    cleaned = re.sub(
+        r"\d+\r?\n\d{2}:\d{2}:\d{2}[,.]\d{3}\s*-->\s*\d{2}:\d{2}:\d{2}[,.]\d{3}",
+        "",
+        script_text,
+    )
     raw_sentences = [
         s.strip()
         for s in re.split(r"[。！？!?；;\n]+", cleaned)
@@ -141,38 +168,40 @@ def build_scene_spec_from_script(
     if not raw_sentences:
         raw_sentences = [script_text.strip() or "MotionCopy 在线动效预览"]
 
-    # 归一化为 3~5 幕高节奏镜头
+    # 归一化为 2~5 幕高节奏镜头
     chunks = raw_sentences[:5]
-    if len(chunks) == 1 and len(chunks[0]) > 24:
+    if len(chunks) == 1 and len(chunks[0]) > 22:
         parts = [p.strip() for p in re.split(r"[，,、]+", chunks[0]) if p.strip()]
         if len(parts) >= 2:
             chunks = parts[:4]
+
+    # 第一遍提取全部幕原始数值，按最大值动态归一化柱高，避免 % 101 导致大数值柱子变矮
+    extracted_metrics: list[tuple[str, float]] = []
+    for idx, text in enumerate(chunks):
+        num_match = re.search(
+            r"(\d+(?:,\d{3})*(?:\.\d+)?)\s*(%|倍|分钟|秒|万|元|条|天|小时|\+)?",
+            text,
+        )
+        if num_match:
+            raw_str = num_match.group(1)
+            unit = num_match.group(2) or ""
+            num_val = float(raw_str.replace(",", ""))
+            extracted_metrics.append((f"{raw_str}{unit}", max(1.0, num_val)))
+        else:
+            fallback_pct = min(98, 45 + idx * 16)
+            extracted_metrics.append((f"{fallback_pct}%", float(fallback_pct)))
+
+    max_metric = max((v for _, v in extracted_metrics), default=100.0) or 100.0
 
     scenes: list[dict[str, Any]] = []
     sec_per_scene = 3.2 if template_id == "popup-quote" else 2.6
     cursor = 0.0
 
     for idx, text in enumerate(chunks):
-        num_match = re.search(r"(\d+(?:\.\d+)?)\s*(%|倍|分钟|秒|万|元|条|天|小时)?", text)
-        metric_val = (
-            f"{num_match.group(1)}{num_match.group(2) or ''}"
-            if num_match
-            else f"{min(98, 42 + idx * 18)}%"
-        )
-        metric_num = (
-            min(100, max(15, int(float(num_match.group(1))) % 101))
-            if num_match
-            else min(95, 48 + idx * 15)
-        )
-
-        # 提取适合作为大标题的精炼片段与完整副标题
-        if len(text) <= 16:
-            headline = text
-            subtitle = f"第 {idx + 1} 幕 · {tpl['name']}"
-        else:
-            split_p = re.split(r"[，,：:]+", text, maxsplit=1)
-            headline = split_p[0][:18]
-            subtitle = split_p[1].strip()[:44] if len(split_p) > 1 and split_p[1].strip() else text[14:54]
+        metric_val, raw_num = extracted_metrics[idx]
+        # 动态映射到 28% ~ 100%，保留真实大小比例且不贴底
+        metric_pct = max(28, min(100, round(28 + (raw_num / max_metric) * 72)))
+        headline, subtitle = _smart_split_headline_subtitle(text)
 
         scenes.append(
             {
@@ -180,12 +209,12 @@ def build_scene_spec_from_script(
                 "index": idx + 1,
                 "startSec": round(cursor, 2),
                 "durationSec": sec_per_scene,
-                "kicker": f"PART 0{idx + 1}" if idx < 9 else f"PART {idx + 1}",
+                "kicker": f"0{idx + 1}" if idx < 9 else f"{idx + 1}",
                 "headline": headline,
                 "subtitle": subtitle,
                 "highlight": metric_val if template_id == "data-pulse" else headline[:6],
                 "metricValue": metric_val,
-                "metricPercent": metric_num,
+                "metricPercent": metric_pct,
             }
         )
         cursor += sec_per_scene

@@ -24,6 +24,15 @@ import type {
   CrawlerScheduleRecord,
 } from "@/types/template";
 import { apiFetch, getStoredToken } from "@/lib/api-client";
+import { AdminPagination } from "@/components/AdminPagination";
+
+interface PaginatedResponse<T> {
+  total: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+  items: T[];
+}
 
 const TERMINAL_STATUSES = new Set([
   "success",
@@ -75,7 +84,20 @@ function formatTime(iso: string | null): string {
 
 export default function AdminCrawlerPage() {
   const [rules, setRules] = useState<CrawlerRuleRecord[]>([]);
+  const [rulesTotal, setRulesTotal] = useState(0);
+  const [rulesPage, setRulesPage] = useState(1);
+  const [rulesPageSize, setRulesPageSize] = useState(10);
+  const [rulesTotalPages, setRulesTotalPages] = useState(1);
+  const [rulesTypeFilter, setRulesTypeFilter] = useState("all");
+  const [rulesQ, setRulesQ] = useState("");
+
   const [jobs, setJobs] = useState<CrawlJobRecord[]>([]);
+  const [jobsTotal, setJobsTotal] = useState(0);
+  const [jobsPage, setJobsPage] = useState(1);
+  const [jobsPageSize, setJobsPageSize] = useState(8);
+  const [jobsTotalPages, setJobsTotalPages] = useState(1);
+  const [jobsStatusFilter, setJobsStatusFilter] = useState("all");
+
   const [schedules, setSchedules] = useState<CrawlerScheduleRecord[]>([]);
 
   // 实时观测的选中任务
@@ -116,24 +138,61 @@ export default function AdminCrawlerPage() {
     setTimeout(() => setToast((c) => (c === msg ? null : c)), 2800);
   }, []);
 
-  const loadAll = useCallback(async () => {
-    const [rList, jList, sList] = await Promise.all([
-      apiFetch<CrawlerRuleRecord[]>("/admin/crawler/rules"),
-      apiFetch<CrawlJobRecord[]>("/admin/crawler/jobs"),
-      apiFetch<CrawlerScheduleRecord[]>("/admin/crawler/schedules"),
-    ]);
-    setRules(rList);
-    setJobs(jList);
-    setSchedules(sList);
-    setSelectedJobId((prev) => {
-      if (prev !== null && jList.some((j) => j.id === prev)) return prev;
-      return jList[0]?.id ?? null;
+  const loadRules = useCallback(async () => {
+    const params = new URLSearchParams({
+      page: String(rulesPage),
+      page_size: String(rulesPageSize),
+      rule_type: rulesTypeFilter,
     });
+    if (rulesQ.trim()) params.set("q", rulesQ.trim());
+    const res = await apiFetch<PaginatedResponse<CrawlerRuleRecord>>(
+      `/admin/crawler/rules?${params.toString()}`
+    );
+    setRules(res.items);
+    setRulesTotal(res.total);
+    setRulesTotalPages(res.total_pages);
+  }, [rulesPage, rulesPageSize, rulesTypeFilter, rulesQ]);
+
+  const loadJobs = useCallback(async () => {
+    const params = new URLSearchParams({
+      page: String(jobsPage),
+      page_size: String(jobsPageSize),
+      status: jobsStatusFilter,
+    });
+    const res = await apiFetch<PaginatedResponse<CrawlJobRecord>>(
+      `/admin/crawler/jobs?${params.toString()}`
+    );
+    setJobs(res.items);
+    setJobsTotal(res.total);
+    setJobsTotalPages(res.total_pages);
+    setSelectedJobId((prev) => {
+      if (prev !== null && res.items.some((j) => j.id === prev)) return prev;
+      return res.items[0]?.id ?? prev;
+    });
+  }, [jobsPage, jobsPageSize, jobsStatusFilter]);
+
+  const loadSchedules = useCallback(async () => {
+    const sList = await apiFetch<CrawlerScheduleRecord[]>(
+      "/admin/crawler/schedules"
+    );
+    setSchedules(sList);
   }, []);
 
+  const loadAll = useCallback(async () => {
+    await Promise.all([loadRules(), loadJobs(), loadSchedules()]);
+  }, [loadRules, loadJobs, loadSchedules]);
+
   useEffect(() => {
-    void loadAll();
-  }, [loadAll]);
+    void loadRules();
+  }, [loadRules]);
+
+  useEffect(() => {
+    void loadJobs();
+  }, [loadJobs]);
+
+  useEffect(() => {
+    void loadSchedules();
+  }, [loadSchedules]);
 
   // 加载选中任务详情，若未结束则自动通过 SSE 实时订阅进度（异常时降级 1.5s 轮询）
   useEffect(() => {
@@ -250,12 +309,10 @@ export default function AdminCrawlerPage() {
   useEffect(() => {
     if (!hasActiveJobs) return;
     const t = setInterval(() => {
-      apiFetch<CrawlJobRecord[]>("/admin/crawler/jobs")
-        .then(setJobs)
-        .catch(() => {});
+      void loadJobs();
     }, 3000);
     return () => clearInterval(t);
-  }, [hasActiveJobs]);
+  }, [hasActiveJobs, loadJobs]);
 
   async function submitAsyncCrawl(mode: "single" | "batch") {
     if (mode === "single" && !singleRepo.trim()) return;
@@ -505,21 +562,39 @@ export default function AdminCrawlerPage() {
 
       {/* 区域 2：实时采集进度看板 + 任务历史与过程/结果观测 */}
       <section className="grid gap-4 lg:grid-cols-12">
-        {/* 左侧任务队列与历史列表 */}
-        <div className="rounded-3xl border border-[var(--mc-border)] bg-[var(--mc-surface)] p-4 lg:col-span-4">
-          <div className="flex items-center justify-between px-1">
+        {/* 左侧任务队列与历史分页列表 */}
+        <div className="mc-card flex flex-col justify-between overflow-hidden rounded-[22px] lg:col-span-4">
+          <div className="p-4">
+          <div className="flex items-center justify-between gap-2 px-1">
             <h2 className="inline-flex items-center gap-1.5 text-sm font-bold">
               <Activity className="h-4 w-4 text-[var(--mc-ink-muted)]" />
-              采集任务列表（{jobs.length}）
+              采集任务（{jobsTotal}）
             </h2>
-            <button
-              type="button"
-              onClick={() => void loadAll()}
-              className="cursor-pointer rounded-full p-1.5 text-[var(--mc-ink-muted)] hover:bg-[var(--mc-surface-muted)]"
-              title="刷新任务列表"
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-            </button>
+            <div className="flex items-center gap-1.5">
+              <select
+                value={jobsStatusFilter}
+                onChange={(e) => {
+                  setJobsStatusFilter(e.target.value);
+                  setJobsPage(1);
+                }}
+                aria-label="任务状态筛选"
+                className="cursor-pointer rounded-full border border-[var(--mc-border)] bg-[var(--mc-surface)] px-2.5 py-1 text-[11px]"
+              >
+                <option value="all">全部状态</option>
+                <option value="running">采集中</option>
+                <option value="success">成功</option>
+                <option value="partial">部分成功</option>
+                <option value="failed">失败</option>
+              </select>
+              <button
+                type="button"
+                onClick={() => void loadAll()}
+                className="cursor-pointer rounded-full p-1.5 text-[var(--mc-ink-muted)] hover:bg-[var(--mc-surface-muted)]"
+                title="刷新"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
 
           <div className="mt-3 max-h-[520px] space-y-2 overflow-y-auto pr-1">
@@ -578,6 +653,19 @@ export default function AdminCrawlerPage() {
               })
             )}
           </div>
+          </div>
+          <AdminPagination
+            page={jobsPage}
+            pageSize={jobsPageSize}
+            total={jobsTotal}
+            totalPages={jobsTotalPages}
+            pageSizeOptions={[8, 15, 30]}
+            onPageChange={setJobsPage}
+            onPageSizeChange={(n) => {
+              setJobsPageSize(n);
+              setJobsPage(1);
+            }}
+          />
         </div>
 
         {/* 右侧实时进度详情 + 过程日志 & 结果明细双 Tab */}
@@ -990,11 +1078,39 @@ export default function AdminCrawlerPage() {
         </div>
       </section>
 
-      {/* 区域 4：采集规则与种子仓库清单 */}
-      <section className="rounded-3xl border border-[var(--mc-border)] bg-[var(--mc-surface)] p-5">
-        <h2 className="text-sm font-bold">
-          采集规则与种子仓库清单（{rules.length}）
-        </h2>
+      {/* 区域 4：采集规则与种子仓库分页管理表 */}
+      <section className="mc-card overflow-hidden rounded-[22px]">
+        <div className="p-5 pb-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-bold">
+            采集规则管理（{rulesTotal}）
+          </h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={rulesTypeFilter}
+              onChange={(e) => {
+                setRulesTypeFilter(e.target.value);
+                setRulesPage(1);
+              }}
+              aria-label="规则类型"
+              className="cursor-pointer rounded-full border border-[var(--mc-border)] bg-[var(--mc-surface)] px-3 py-1 text-xs"
+            >
+              <option value="all">全部类型</option>
+              <option value="search_query">搜索词</option>
+              <option value="seed_repo">种子仓库</option>
+            </select>
+            <input
+              type="text"
+              value={rulesQ}
+              onChange={(e) => {
+                setRulesQ(e.target.value);
+                setRulesPage(1);
+              }}
+              placeholder="筛选规则关键词…"
+              className="w-44 rounded-full border border-[var(--mc-border)] bg-[var(--mc-surface)] px-3 py-1 text-xs"
+            />
+          </div>
+        </div>
 
         <form onSubmit={addRule} className="mt-3 grid gap-2 sm:grid-cols-12">
           <select
@@ -1020,7 +1136,7 @@ export default function AdminCrawlerPage() {
             type="text"
             value={ruleNote}
             onChange={(e) => setRuleNote(e.target.value)}
-            placeholder="备注说明（选填）"
+            placeholder="备注（选填）"
             className="rounded-full border border-[var(--mc-border)] bg-[var(--mc-bg)] px-4 py-2 text-xs sm:col-span-3"
           />
           <button
@@ -1031,62 +1147,98 @@ export default function AdminCrawlerPage() {
             添加规则
           </button>
         </form>
-
-        <div className="mt-4 max-h-80 divide-y divide-[var(--mc-border)] overflow-y-auto pr-1 text-xs">
-          {rules.map((r) => (
-            <div
-              key={r.id}
-              className="flex flex-wrap items-center justify-between gap-2 py-2.5"
-            >
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="rounded-md bg-[var(--mc-surface-muted)] px-2 py-0.5 font-mono text-[10px]">
-                    {r.rule_type === "seed_repo" ? "种子仓库" : "搜索词"}
-                  </span>
-                  <span className="font-mono font-semibold">{r.value}</span>
-                </div>
-                {r.note && (
-                  <p className="mt-0.5 text-[11px] text-[var(--mc-ink-muted)]">
-                    {r.note}
-                  </p>
-                )}
-              </div>
-
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => void toggleRule(r, "auto_publish")}
-                  className={`cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-medium ${
-                    r.auto_publish
-                      ? "bg-[var(--mc-accent)] text-[var(--mc-accent-ink)]"
-                      : "border border-[var(--mc-border)] text-[var(--mc-ink-muted)]"
-                  }`}
-                >
-                  {r.auto_publish ? "自动上架" : "先审后发"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void toggleRule(r, "enabled")}
-                  className={`cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-semibold ${
-                    r.enabled
-                      ? "bg-emerald-500/15 text-emerald-600"
-                      : "bg-[var(--mc-surface-muted)] text-[var(--mc-ink-muted)]"
-                  }`}
-                >
-                  {r.enabled ? "已启用" : "已暂停"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void deleteRule(r.id)}
-                  aria-label="删除规则"
-                  className="cursor-pointer rounded-full p-1.5 text-[var(--mc-ink-muted)] hover:bg-rose-50 hover:text-rose-600"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </div>
-          ))}
         </div>
+
+        <div className="overflow-x-auto border-t border-[var(--mc-border)]/70">
+          <table className="w-full border-collapse text-left text-xs">
+            <thead>
+              <tr className="border-b border-[var(--mc-border)] bg-[var(--mc-surface-muted)] text-[var(--mc-ink-muted)]">
+                <th className="px-4 py-2.5 font-semibold">类型</th>
+                <th className="px-4 py-2.5 font-semibold">规则表达式 / 仓库</th>
+                <th className="px-4 py-2.5 font-semibold">策略</th>
+                <th className="px-4 py-2.5 font-semibold">状态</th>
+                <th className="px-4 py-2.5 text-right font-semibold">操作</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[var(--mc-border)]">
+              {rules.map((r) => (
+                <tr key={r.id} className="hover:bg-[var(--mc-bg)]/40">
+                  <td className="px-4 py-2.5">
+                    <span className="rounded-md bg-[var(--mc-surface-muted)] px-2 py-0.5 font-mono text-[10px]">
+                      {r.rule_type === "seed_repo" ? "种子仓" : "搜索词"}
+                    </span>
+                  </td>
+                  <td className="px-4 py-2.5">
+                    <div className="font-mono font-semibold">{r.value}</div>
+                    {r.note && (
+                      <div className="mt-0.5 text-[11px] text-[var(--mc-ink-muted)]">
+                        {r.note}
+                      </div>
+                    )}
+                  </td>
+                  <td className="px-4 py-2.5">
+                    <button
+                      type="button"
+                      onClick={() => void toggleRule(r, "auto_publish")}
+                      className={`cursor-pointer rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                        r.auto_publish
+                          ? "bg-[var(--mc-ink)] text-[var(--mc-surface)]"
+                          : "border border-[var(--mc-border)] text-[var(--mc-ink-muted)]"
+                      }`}
+                    >
+                      {r.auto_publish ? "自动上架" : "先审后发"}
+                    </button>
+                  </td>
+                  <td className="px-4 py-2.5">
+                    <button
+                      type="button"
+                      onClick={() => void toggleRule(r, "enabled")}
+                      className={`cursor-pointer rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                        r.enabled
+                          ? "bg-emerald-500/15 text-emerald-600"
+                          : "bg-[var(--mc-surface-muted)] text-[var(--mc-ink-muted)]"
+                      }`}
+                    >
+                      {r.enabled ? "已启用" : "已暂停"}
+                    </button>
+                  </td>
+                  <td className="px-4 py-2.5 text-right">
+                    <button
+                      type="button"
+                      onClick={() => void deleteRule(r.id)}
+                      aria-label="删除规则"
+                      className="cursor-pointer rounded-full p-1.5 text-[var(--mc-ink-muted)] hover:bg-rose-50 hover:text-rose-600"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+              {rules.length === 0 && (
+                <tr>
+                  <td
+                    colSpan={5}
+                    className="px-4 py-8 text-center text-xs text-[var(--mc-ink-muted)]"
+                  >
+                    暂无匹配规则
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        <AdminPagination
+          page={rulesPage}
+          pageSize={rulesPageSize}
+          total={rulesTotal}
+          totalPages={rulesTotalPages}
+          onPageChange={setRulesPage}
+          onPageSizeChange={(n) => {
+            setRulesPageSize(n);
+            setRulesPage(1);
+          }}
+        />
       </section>
     </div>
   );

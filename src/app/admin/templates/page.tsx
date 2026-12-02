@@ -14,10 +14,14 @@ import {
 } from "lucide-react";
 import { MOTION_CATEGORIES, type TemplateRecord } from "@/types/template";
 import { apiFetch } from "@/lib/api-client";
+import { AdminPagination } from "@/components/AdminPagination";
 
 interface AdminTemplatesResponse {
   counts: { all: number; pending: number; published: number; rejected: number };
   total: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
   items: TemplateRecord[];
 }
 
@@ -39,6 +43,9 @@ const STATUS_BADGE: Record<string, { label: string; cls: string }> = {
 export default function AdminTemplatesPage() {
   const [statusFilter, setStatusFilter] = useState("all");
   const [q, setQ] = useState("");
+  const [debouncedQ, setDebouncedQ] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
   const [data, setData] = useState<AdminTemplatesResponse | null>(null);
   const [editing, setEditing] = useState<TemplateRecord | null>(null);
   const [saving, setSaving] = useState(false);
@@ -49,14 +56,27 @@ export default function AdminTemplatesPage() {
     setTimeout(() => setToast((c) => (c === msg ? null : c)), 2200);
   }
 
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedQ(q);
+      setPage(1);
+    }, 220);
+    return () => clearTimeout(timer);
+  }, [q]);
+
   const loadData = useCallback(async () => {
-    const params = new URLSearchParams({ review_status: statusFilter });
-    if (q.trim()) params.set("q", q.trim());
+    const params = new URLSearchParams({
+      review_status: statusFilter,
+      page: String(page),
+      page_size: String(pageSize),
+    });
+    if (debouncedQ.trim()) params.set("q", debouncedQ.trim());
     const res = await apiFetch<AdminTemplatesResponse>(
       `/admin/templates?${params.toString()}`
     );
     setData(res);
-  }, [statusFilter, q]);
+    if (res.page !== page) setPage(res.page);
+  }, [statusFilter, debouncedQ, page, pageSize]);
 
   useEffect(() => {
     void loadData();
@@ -127,11 +147,14 @@ export default function AdminTemplatesPage() {
             <button
               key={s.id}
               type="button"
-              onClick={() => setStatusFilter(s.id)}
+              onClick={() => {
+                setStatusFilter(s.id);
+                setPage(1);
+              }}
               className={`cursor-pointer rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
                 statusFilter === s.id
                   ? "bg-[var(--mc-ink)] text-[var(--mc-surface)]"
-                  : "border border-[var(--mc-border)] bg-[var(--mc-surface)] text-[var(--mc-ink-muted)]"
+                  : "mc-card text-[var(--mc-ink-muted)]"
               }`}
             >
               {s.label}
@@ -151,9 +174,10 @@ export default function AdminTemplatesPage() {
         </div>
       </div>
 
-      {/* 内容审核表格 */}
-      <div className="overflow-x-auto rounded-3xl border border-[var(--mc-border)] bg-[var(--mc-surface)]">
-        <table className="w-full border-collapse text-left text-xs">
+      {/* 内容审核分页表格 */}
+      <div className="mc-card overflow-hidden rounded-[22px]">
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse text-left text-xs">
           <thead>
             <tr className="border-b border-[var(--mc-border)] bg-[var(--mc-surface-muted)] text-[var(--mc-ink-muted)]">
               <th className="px-4 py-3 font-semibold">模板与源仓库</th>
@@ -281,8 +305,30 @@ export default function AdminTemplatesPage() {
                 </tr>
               );
             })}
+            {(data?.items ?? []).length === 0 && (
+              <tr>
+                <td
+                  colSpan={5}
+                  className="px-4 py-10 text-center text-xs text-[var(--mc-ink-muted)]"
+                >
+                  暂无匹配模板
+                </td>
+              </tr>
+            )}
           </tbody>
         </table>
+        </div>
+        <AdminPagination
+          page={data?.page ?? page}
+          pageSize={data?.page_size ?? pageSize}
+          total={data?.total ?? 0}
+          totalPages={data?.total_pages ?? 1}
+          onPageChange={setPage}
+          onPageSizeChange={(n) => {
+            setPageSize(n);
+            setPage(1);
+          }}
+        />
       </div>
 
       {/* 在线编辑弹窗 */}

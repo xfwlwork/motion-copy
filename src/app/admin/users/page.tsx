@@ -1,14 +1,31 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, Coins, Crown, ShieldAlert, X } from "lucide-react";
+import { CheckCircle2, Coins, Crown, Search, ShieldAlert, X } from "lucide-react";
 import type { MembershipTier, UserPublic, UserRole } from "@/types/template";
 import { apiFetch } from "@/lib/api-client";
 import { useAuth } from "@/contexts/AuthContext";
+import { AdminPagination } from "@/components/AdminPagination";
+
+interface PaginatedUsersResponse {
+  total: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+  items: UserPublic[];
+}
 
 export default function AdminUsersPage() {
   const { user: currentUser, hasPermission, refreshMe } = useAuth();
   const [users, setUsers] = useState<UserPublic[]>([]);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
+  const [q, setQ] = useState("");
+  const [debouncedQ, setDebouncedQ] = useState("");
+  const [roleFilter, setRoleFilter] = useState("all");
+  const [tierFilter, setTierFilter] = useState("all");
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -23,15 +40,35 @@ export default function AdminUsersPage() {
     setTimeout(() => setToast((c) => (c === msg ? null : c)), 2200);
   }
 
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setDebouncedQ(q);
+      setPage(1);
+    }, 220);
+    return () => clearTimeout(t);
+  }, [q]);
+
   const loadUsers = useCallback(async () => {
     try {
-      const list = await apiFetch<UserPublic[]>("/admin/users");
-      setUsers(list);
+      const params = new URLSearchParams({
+        page: String(page),
+        page_size: String(pageSize),
+        role: roleFilter,
+        membership_tier: tierFilter,
+      });
+      if (debouncedQ.trim()) params.set("q", debouncedQ.trim());
+      const res = await apiFetch<PaginatedUsersResponse>(
+        `/admin/users?${params.toString()}`
+      );
+      setUsers(res.items);
+      setTotal(res.total);
+      setTotalPages(res.total_pages);
+      if (res.page !== page) setPage(res.page);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "加载用户列表失败");
     }
-  }, []);
+  }, [page, pageSize, roleFilter, tierFilter, debouncedQ]);
 
   useEffect(() => {
     if (hasPermission("users:manage")) {
@@ -110,9 +147,55 @@ export default function AdminUsersPage() {
         </div>
       )}
 
-      {/* 用户表格 */}
-      <div className="mc-card overflow-x-auto rounded-[22px]">
-        <table className="w-full border-collapse text-left text-xs">
+      {/* 筛选与检索栏 */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={roleFilter}
+            onChange={(e) => {
+              setRoleFilter(e.target.value);
+              setPage(1);
+            }}
+            aria-label="角色筛选"
+            className="mc-card cursor-pointer rounded-full px-3.5 py-1.5 text-xs font-medium text-[var(--mc-ink)] focus:outline-none"
+          >
+            <option value="all">全部角色</option>
+            <option value="admin">admin</option>
+            <option value="editor">editor</option>
+            <option value="user">user</option>
+          </select>
+
+          <select
+            value={tierFilter}
+            onChange={(e) => {
+              setTierFilter(e.target.value);
+              setPage(1);
+            }}
+            aria-label="会员筛选"
+            className="mc-card cursor-pointer rounded-full px-3.5 py-1.5 text-xs font-medium text-[var(--mc-ink)] focus:outline-none"
+          >
+            <option value="all">全部等级</option>
+            <option value="svip">SVIP</option>
+            <option value="free">Free</option>
+          </select>
+        </div>
+
+        <div className="relative w-full sm:w-72">
+          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--mc-ink-muted)]" />
+          <input
+            type="text"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="搜索用户名或邮箱…"
+            className="mc-card w-full rounded-full py-1.5 pl-9 pr-3 text-xs text-[var(--mc-ink)] focus:outline-none"
+          />
+        </div>
+      </div>
+
+      {/* 用户分页表格 */}
+      <div className="mc-card overflow-hidden rounded-[22px]">
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse text-left text-xs">
           <thead>
             <tr className="border-b border-[var(--mc-border)] bg-[var(--mc-surface-muted)] text-[var(--mc-ink-muted)]">
               <th className="px-4 py-3 font-semibold">用户</th>
@@ -231,8 +314,30 @@ export default function AdminUsersPage() {
                 </tr>
               );
             })}
+            {users.length === 0 && (
+              <tr>
+                <td
+                  colSpan={6}
+                  className="px-4 py-10 text-center text-xs text-[var(--mc-ink-muted)]"
+                >
+                  暂无匹配用户
+                </td>
+              </tr>
+            )}
           </tbody>
         </table>
+        </div>
+        <AdminPagination
+          page={page}
+          pageSize={pageSize}
+          total={total}
+          totalPages={totalPages}
+          onPageChange={setPage}
+          onPageSizeChange={(n) => {
+            setPageSize(n);
+            setPage(1);
+          }}
+        />
       </div>
 
       {/* 积分充值/扣减弹窗 */}

@@ -6,7 +6,7 @@ import type { WorkbenchScene, WorkbenchSceneSpec } from "@/types/template";
 
 interface MotionCanvasPlayerProps {
   spec: WorkbenchSceneSpec;
-  activeSceneIdx?: number;
+  seekTarget?: { sceneIdx: number; nonce: number } | null;
   onActiveSceneChange?: (idx: number) => void;
 }
 
@@ -15,11 +15,38 @@ function easeOutCubic(t: number): number {
   return 1 - Math.pow(1 - c, 3);
 }
 
+function easeOutBack(t: number): number {
+  const c = Math.max(0, Math.min(1, t));
+  const c1 = 1.35;
+  const c3 = c1 + 1;
+  return 1 + c3 * Math.pow(c - 1, 3) + c1 * Math.pow(c - 1, 2);
+}
+
+/** 根据背景色相对亮度自动选择可读反色文字（避免深底黑字 / 亮底白字） */
+function getContrastInk(hexColor: string): string {
+  const clean = hexColor.replace("#", "").trim();
+  const full =
+    clean.length === 3
+      ? clean
+          .split("")
+          .map((ch) => ch + ch)
+          .join("")
+      : clean;
+  if (full.length !== 6) return "#FFFFFF";
+  const r = parseInt(full.slice(0, 2), 16);
+  const g = parseInt(full.slice(2, 4), 16);
+  const b = parseInt(full.slice(4, 6), 16);
+  if ([r, g, b].some(Number.isNaN)) return "#FFFFFF";
+  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return lum > 0.62 ? "#111111" : "#FFFFFF";
+}
+
 function wrapText(
   ctx: CanvasRenderingContext2D,
   text: string,
   maxWidth: number
 ): string[] {
+  if (!text) return [];
   const chars = Array.from(text);
   const lines: string[] = [];
   let line = "";
@@ -44,46 +71,132 @@ function drawRoundedRect(
   h: number,
   r: number
 ) {
+  const radius = Math.min(r, w / 2, h / 2);
   ctx.beginPath();
-  ctx.roundRect(x, y, w, h, r);
+  ctx.roundRect(x, y, w, h, Math.max(0, radius));
   ctx.closePath();
+}
+
+/** 等比居中裁剪绘制（object-cover 效果），彻底避免参考图拉伸变形 */
+function drawImageCover(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  x: number,
+  y: number,
+  w: number,
+  h: number
+) {
+  const iw = img.naturalWidth || img.width;
+  const ih = img.naturalHeight || img.height;
+  if (!iw || !ih) return;
+  const targetRatio = w / h;
+  const imgRatio = iw / ih;
+  let sx = 0;
+  let sy = 0;
+  let sw = iw;
+  let sh = ih;
+  if (imgRatio > targetRatio) {
+    sw = ih * targetRatio;
+    sx = (iw - sw) / 2;
+  } else {
+    sh = iw / targetRatio;
+    sy = (ih - sh) / 2;
+  }
+  ctx.drawImage(img, sx, sy, sw, sh, x, y, w, h);
+}
+
+/** 解析指标字符串实现 Count-Up 数字滚动增长（如 420% / 10,000+ / 180分钟） */
+function formatAnimatedMetric(raw: string, progress: number): string {
+  const trimmed = (raw || "98%").trim();
+  const match = trimmed.match(/^([^\d-]*)(\d+(?:,\d{3})*(?:\.\d+)?)(.*)$/);
+  if (!match) return trimmed;
+  const [, prefix, numPart, suffix] = match;
+  const hasComma = numPart.includes(",");
+  const decimalPlaces = numPart.includes(".")
+    ? numPart.split(".")[1].length
+    : 0;
+  const target = parseFloat(numPart.replace(/,/g, ""));
+  if (!Number.isFinite(target)) return trimmed;
+  const current = target * progress;
+  const formatted =
+    decimalPlaces > 0
+      ? current.toFixed(decimalPlaces)
+      : Math.round(current).toString();
+  const withComma = hasComma
+    ? formatted.replace(/\B(?=(\d{3})+(?!\d))/g, ",")
+    : formatted;
+  return `${prefix}${withComma}${suffix}`;
 }
 
 export function MotionCanvasPlayer({
   spec,
-  activeSceneIdx,
+  seekTarget,
   onActiveSceneChange,
 }: MotionCanvasPlayerProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const refImgRef = useRef<HTMLImageElement | null>(null);
+  const lastSceneIdxRef = useRef<number>(-1);
+  const scenesRef = useRef<WorkbenchScene[]>(spec.scenes);
+  scenesRef.current = spec.scenes;
+
   const [playing, setPlaying] = useState(true);
   const [currentTime, setCurrentTime] = useState(0);
+  const [refImgVersion, setRefImgVersion] = useState(0);
   const [exporting, setExporting] = useState(false);
+  const [exportProgress, setExportProgress] = useState(0);
+  const [exportNotice, setExportNotice] = useState<string | null>(null);
 
   const totalDur = Math.max(1, spec.totalDurationSec || 6);
 
-  // 加载用户上传的参考图片
+  // 加载参考图片并在加载完成后主动触发重绘（即使暂停态也能立刻显示）
   useEffect(() => {
     if (!spec.referenceImageUrl) {
       refImgRef.current = null;
+      setRefImgVersion((v) => v + 1);
       return;
     }
+    let cancelled = false;
     const img = new Image();
     img.crossOrigin = "anonymous";
     img.onload = () => {
+      if (cancelled) return;
       refImgRef.current = img;
+      setRefImgVersion((v) => v + 1);
+    };
+    img.onerror = () => {
+      if (cancelled) return;
+      refImgRef.current = null;
+      setRefImgVersion((v) => v + 1);
     };
     img.src = spec.referenceImageUrl;
+    return () => {
+      cancelled = true;
+    };
   }, [spec.referenceImageUrl]);
 
-  // 外部选中某一幕时自动定位到该幕（方便局部改字即时查看）
+  // 仅在外部显式点击某幕时跳转并暂停定格，避免局部改字时跳帧或自动切幕
   useEffect(() => {
-    if (activeSceneIdx === undefined) return;
-    const target = spec.scenes[activeSceneIdx];
+    if (!seekTarget) return;
+    const target = scenesRef.current[seekTarget.sceneIdx];
     if (target) {
-      setCurrentTime(target.startSec + Math.min(1.0, target.durationSec * 0.45));
+      setPlaying(false);
+      setCurrentTime(target.startSec + Math.min(1.05, target.durationSec * 0.45));
     }
-  }, [activeSceneIdx, spec.scenes]);
+  }, [seekTarget]);
+
+  const locateSceneIndex = useCallback(
+    (t: number): number => {
+      if (spec.scenes.length === 0) return 0;
+      for (let i = 0; i < spec.scenes.length; i++) {
+        const s = spec.scenes[i];
+        if (t >= s.startSec && t < s.startSec + s.durationSec) {
+          return i;
+        }
+      }
+      return spec.scenes.length - 1;
+    },
+    [spec.scenes]
+  );
 
   const drawFrame = useCallback(
     (t: number) => {
@@ -94,300 +207,388 @@ export function MotionCanvasPlayer({
 
       const W = canvas.width;
       const H = canvas.height;
-      const accent = spec.accentColor || "#C5F038";
+      const accent = spec.accentColor || "#2563EB";
+      const accentInk = getContrastInk(accent);
 
-      // 定位当前分镜
-      let sceneIdx = spec.scenes.length - 1;
-      for (let i = 0; i < spec.scenes.length; i++) {
-        const s = spec.scenes[i];
-        if (t >= s.startSec && t < s.startSec + s.durationSec) {
-          sceneIdx = i;
-          break;
-        }
-      }
-      const scene: WorkbenchScene = spec.scenes[Math.max(0, sceneIdx)] ?? {
+      const sceneIdx = locateSceneIndex(t);
+      const scene: WorkbenchScene = spec.scenes[sceneIdx] ?? {
         id: "s1",
         index: 1,
         startSec: 0,
         durationSec: totalDur,
-        kicker: "PART 01",
+        kicker: "01",
         headline: spec.globalTitle || "MotionCopy",
         subtitle: "",
         highlight: "",
         metricValue: "100%",
         metricPercent: 80,
       };
+
       const localT = Math.max(0, t - scene.startSec);
-      const localProgress = Math.min(1, localT / Math.max(0.1, scene.durationSec));
-      const enter = easeOutCubic(Math.min(1, localT / 0.55));
+      const enter = easeOutCubic(Math.min(1, localT / 0.52));
+      const pop = easeOutBack(Math.min(1, localT / 0.58));
+      const timeLeft = Math.max(0, scene.durationSec - localT);
+      const exitFade =
+        sceneIdx < spec.scenes.length - 1
+          ? Math.min(1, timeLeft / 0.28)
+          : 1;
+      const stageAlpha = Math.max(0, Math.min(1, enter * 1.15) * exitFade);
 
       ctx.save();
+      ctx.textBaseline = "alphabetic";
+      ctx.textAlign = "left";
 
       if (spec.templateId === "popup-quote") {
-        // ---- 模板 1：定格纸艺金句卡（12fps 步进微抖动） ----
+        // ---- 模板 1：极简纸艺金句卡（12fps 轻柔定格 + 现代白卡阴影） ----
         const stepFrame = Math.floor(t * 12);
-        const jitterX = Math.sin(stepFrame * 12.9898) * 1.4;
-        const jitterY = Math.cos(stepFrame * 78.233) * 1.4;
+        const jitterX = Math.sin(stepFrame * 12.9898) * 0.9;
+        const jitterY = Math.cos(stepFrame * 78.233) * 0.9;
 
-        ctx.fillStyle = "#F5F0E6";
+        ctx.fillStyle = "#F3F4F6";
         ctx.fillRect(0, 0, W, H);
 
-        // 纸张格纹底衬
-        ctx.strokeStyle = "rgba(24,24,24,0.05)";
-        ctx.lineWidth = 1;
-        for (let gx = 40; gx < W; gx += 48) {
-          ctx.beginPath();
-          ctx.moveTo(gx, 0);
-          ctx.lineTo(gx, H);
-          ctx.stroke();
-        }
-        for (let gy = 40; gy < H; gy += 48) {
-          ctx.beginPath();
-          ctx.moveTo(0, gy);
-          ctx.lineTo(W, gy);
-          ctx.stroke();
+        // 极淡雾灰点阵底衬
+        ctx.fillStyle = "rgba(17,17,17,0.08)";
+        for (let gx = 40; gx < W; gx += 44) {
+          for (let gy = 40; gy < H; gy += 44) {
+            ctx.beginPath();
+            ctx.arc(gx, gy, 1.3, 0, Math.PI * 2);
+            ctx.fill();
+          }
         }
 
-        // 立体翻转纸卡阴影与主体
-        const cardW = W * 0.8;
-        const cardH = H * 0.68;
+        const cardW = W * 0.82;
+        const cardH = H * 0.72;
         const cardX = (W - cardW) / 2 + jitterX;
-        const cardY = (H - cardH) / 2 + (1 - enter) * 42 + jitterY;
+        const cardY = (H - cardH) / 2 + (1 - pop) * 30 + jitterY;
 
-        ctx.fillStyle = "rgba(24,24,24,0.12)";
-        drawRoundedRect(ctx, cardX + 12, cardY + 14, cardW, cardH, 28);
-        ctx.fill();
+        ctx.save();
+        ctx.globalAlpha = stageAlpha;
 
-        ctx.fillStyle = "#FFFDF9";
-        ctx.strokeStyle = "#181818";
-        ctx.lineWidth = 3;
-        drawRoundedRect(ctx, cardX, cardY, cardW, cardH, 28);
+        // 柔和弥散投影 + 纯白悬浮卡
+        ctx.shadowColor = "rgba(15, 23, 42, 0.14)";
+        ctx.shadowBlur = 44;
+        ctx.shadowOffsetY = 20;
+        ctx.fillStyle = "#FFFFFF";
+        drawRoundedRect(ctx, cardX, cardY, cardW, cardH, 30);
         ctx.fill();
+        ctx.shadowColor = "transparent";
+
+        ctx.strokeStyle = "rgba(17,17,17,0.08)";
+        ctx.lineWidth = 2;
+        drawRoundedRect(ctx, cardX, cardY, cardW, cardH, 30);
         ctx.stroke();
 
-        // 若有参考图，在右侧作为贴纸插图展示
+        // 若有参考图，右侧等比居中裁剪展示
         const hasRef = Boolean(refImgRef.current);
-        const textMaxW = hasRef ? cardW * 0.56 : cardW - 96;
+        const textMaxW = hasRef ? cardW * 0.54 : cardW - 112;
         if (refImgRef.current) {
-          const imgBoxW = cardW * 0.32;
-          const imgBoxH = cardH * 0.72;
-          const imgX = cardX + cardW - imgBoxW - 36;
+          const imgBoxW = cardW * 0.34;
+          const imgBoxH = cardH * 0.76;
+          const imgX = cardX + cardW - imgBoxW - 40;
           const imgY = cardY + (cardH - imgBoxH) / 2;
           ctx.save();
-          drawRoundedRect(ctx, imgX, imgY, imgBoxW, imgBoxH, 18);
+          drawRoundedRect(ctx, imgX, imgY, imgBoxW, imgBoxH, 20);
           ctx.clip();
-          ctx.drawImage(refImgRef.current, imgX, imgY, imgBoxW, imgBoxH);
+          drawImageCover(ctx, refImgRef.current, imgX, imgY, imgBoxW, imgBoxH);
           ctx.restore();
-          ctx.strokeStyle = "#181818";
-          ctx.lineWidth = 2;
-          drawRoundedRect(ctx, imgX, imgY, imgBoxW, imgBoxH, 18);
+          ctx.strokeStyle = "rgba(17,17,17,0.08)";
+          ctx.lineWidth = 1.5;
+          drawRoundedRect(ctx, imgX, imgY, imgBoxW, imgBoxH, 20);
           ctx.stroke();
         }
 
-        // 顶部拉条标签
+        // 顶部极简序号胶囊（自动反色）
+        ctx.font = "700 18px ui-monospace, SFMono-Regular, monospace";
+        const kickerText = scene.kicker || String(sceneIdx + 1).padStart(2, "0");
+        const kickerW = Math.max(58, ctx.measureText(kickerText).width + 32);
         ctx.fillStyle = accent;
-        drawRoundedRect(ctx, cardX + 48, cardY + 42, 138, 34, 17);
+        drawRoundedRect(ctx, cardX + 56, cardY + 46, kickerW, 36, 10);
         ctx.fill();
-        ctx.fillStyle = "#181818";
-        ctx.font = "bold 16px monospace";
-        ctx.fillText(scene.kicker, cardX + 68, cardY + 64);
+        ctx.fillStyle = accentInk;
+        ctx.textBaseline = "middle";
+        ctx.fillText(kickerText, cardX + 72, cardY + 64);
 
-        // 大标题（带荧光下划线）
-        ctx.fillStyle = "#181818";
+        // 大标题 + 丝滑高亮底条
+        ctx.textBaseline = "alphabetic";
         ctx.font = "800 50px 'PingFang SC', 'Microsoft YaHei', sans-serif";
         const hLines = wrapText(ctx, scene.headline, textMaxW).slice(0, 2);
+        const hasSub = Boolean(scene.subtitle?.trim());
+        const titleBaseY = hasSub ? cardY + 178 : cardY + cardH * 0.5;
         hLines.forEach((ln, i) => {
-          const ly = cardY + 150 + i * 68;
+          const ly = titleBaseY + i * 70;
           const lw = ctx.measureText(ln).width;
+          ctx.save();
+          ctx.globalAlpha = stageAlpha * 0.22;
           ctx.fillStyle = accent;
-          ctx.fillRect(cardX + 48, ly - 12, lw * enter, 18);
-          ctx.fillStyle = "#181818";
-          ctx.fillText(ln, cardX + 48, ly);
+          drawRoundedRect(ctx, cardX + 52, ly - 14, lw * enter + 8, 20, 6);
+          ctx.fill();
+          ctx.restore();
+          ctx.fillStyle = "#111111";
+          ctx.fillText(ln, cardX + 56, ly);
         });
 
-        // 副标题
-        ctx.fillStyle = "#5E5B53";
-        ctx.font = "500 26px 'PingFang SC', 'Microsoft YaHei', sans-serif";
-        const subLines = wrapText(ctx, scene.subtitle, textMaxW).slice(0, 3);
-        subLines.forEach((ln, i) => {
-          ctx.fillText(ln, cardX + 48, cardY + 290 + i * 38);
-        });
+        // 副文案
+        if (hasSub) {
+          ctx.fillStyle = "#52525B";
+          ctx.font = "500 26px 'PingFang SC', 'Microsoft YaHei', sans-serif";
+          const subLines = wrapText(ctx, scene.subtitle, textMaxW).slice(0, 3);
+          const subBaseY = titleBaseY + hLines.length * 70 + 26;
+          subLines.forEach((ln, i) => {
+            ctx.fillText(ln, cardX + 56, subBaseY + i * 40);
+          });
+        }
 
         // 底部页码指示点
         spec.scenes.forEach((_, idx) => {
-          ctx.fillStyle = idx === sceneIdx ? "#181818" : "#D6D1C5";
+          ctx.fillStyle = idx === sceneIdx ? "#111111" : "#D4D4D8";
           drawRoundedRect(
             ctx,
-            cardX + 48 + idx * 34,
-            cardY + cardH - 48,
-            idx === sceneIdx ? 24 : 10,
-            10,
-            5
+            cardX + 56 + idx * 32,
+            cardY + cardH - 46,
+            idx === sceneIdx ? 22 : 9,
+            9,
+            4.5
           );
           ctx.fill();
         });
+
+        ctx.restore();
       } else if (spec.templateId === "data-pulse") {
-        // ---- 模板 2：科技风数据增长卡片 ----
+        // ---- 模板 2：科技风数据增长卡片（Count-Up + 自适应字号与等分柱图） ----
         const grad = ctx.createLinearGradient(0, 0, W, H);
-        grad.addColorStop(0, "#090D16");
-        grad.addColorStop(1, "#111827");
+        grad.addColorStop(0, "#0B0E14");
+        grad.addColorStop(1, "#131926");
         ctx.fillStyle = grad;
         ctx.fillRect(0, 0, W, H);
 
-        // 柔光氛围球
-        const rad = ctx.createRadialGradient(W * 0.78, H * 0.22, 10, W * 0.78, H * 0.22, 340);
-        rad.addColorStop(0, `${accent}44`);
+        // 氛围光晕
+        const rad = ctx.createRadialGradient(
+          W * 0.78,
+          H * 0.24,
+          12,
+          W * 0.78,
+          H * 0.24,
+          360
+        );
+        rad.addColorStop(0, `${accent}40`);
         rad.addColorStop(1, "transparent");
         ctx.fillStyle = rad;
         ctx.fillRect(0, 0, W, H);
 
         if (refImgRef.current) {
           ctx.save();
-          ctx.globalAlpha = 0.18;
-          ctx.drawImage(refImgRef.current, 0, 0, W, H);
+          ctx.globalAlpha = 0.16;
+          drawImageCover(ctx, refImgRef.current, 0, 0, W, H);
           ctx.restore();
         }
 
-        // 左列指标文字
+        ctx.save();
+        ctx.globalAlpha = stageAlpha;
+
+        // 左列指标内容
+        const leftX = 80;
+        const leftW = W * 0.48;
         ctx.fillStyle = accent;
-        ctx.font = "bold 20px monospace";
-        ctx.fillText(`${scene.kicker} · LIVE METRIC`, 84, 120);
+        ctx.font = "700 18px ui-monospace, SFMono-Regular, monospace";
+        ctx.fillText(
+          `${scene.kicker || String(sceneIdx + 1).padStart(2, "0")} · METRIC`,
+          leftX,
+          132
+        );
 
         ctx.fillStyle = "#F8FAFC";
-        ctx.font = "800 54px 'PingFang SC', 'Microsoft YaHei', sans-serif";
-        const hLines = wrapText(ctx, scene.headline, W * 0.52).slice(0, 2);
+        ctx.font = "800 50px 'PingFang SC', 'Microsoft YaHei', sans-serif";
+        const hLines = wrapText(ctx, scene.headline, leftW).slice(0, 2);
         hLines.forEach((ln, i) => {
-          ctx.fillText(ln, 84, 198 + i * 68);
+          ctx.fillText(ln, leftX, 210 + i * 68 + (1 - enter) * 18);
         });
 
-        ctx.fillStyle = "#94A3B8";
-        ctx.font = "500 26px 'PingFang SC', 'Microsoft YaHei', sans-serif";
-        wrapText(ctx, scene.subtitle, W * 0.52)
-          .slice(0, 3)
-          .forEach((ln, i) => {
-            ctx.fillText(ln, 84, 346 + i * 38);
-          });
+        if (scene.subtitle?.trim()) {
+          ctx.fillStyle = "#94A3B8";
+          ctx.font = "500 25px 'PingFang SC', 'Microsoft YaHei', sans-serif";
+          wrapText(ctx, scene.subtitle, leftW)
+            .slice(0, 3)
+            .forEach((ln, i) => {
+              ctx.fillText(
+                ln,
+                leftX,
+                210 + hLines.length * 68 + 34 + i * 38
+              );
+            });
+        }
 
-        // 右侧数据增长仪表与柱状图
-        const panelX = W * 0.62;
-        const panelY = 120;
-        const panelW = W * 0.31;
-        const panelH = H - 240;
-        ctx.fillStyle = "rgba(255,255,255,0.06)";
-        ctx.strokeStyle = "rgba(255,255,255,0.14)";
-        ctx.lineWidth = 2;
+        // 右侧数据增长仪表与自适应柱状图
+        const panelX = W * 0.59;
+        const panelY = 104;
+        const panelW = W * 0.34;
+        const panelH = H - 208;
+        ctx.fillStyle = "rgba(255,255,255,0.05)";
+        ctx.strokeStyle = "rgba(255,255,255,0.12)";
+        ctx.lineWidth = 1.5;
         drawRoundedRect(ctx, panelX, panelY, panelW, panelH, 26);
         ctx.fill();
         ctx.stroke();
 
+        // Count-Up 动态数值 + 自动缩字号防溢出
+        const animatedMetric = formatAnimatedMetric(
+          scene.metricValue || "98%",
+          easeOutCubic(Math.min(1, localT / 0.72))
+        );
+        const metricMaxW = panelW - 64;
+        let metricFontSize = 66;
+        ctx.font = `800 ${metricFontSize}px ui-monospace, SFMono-Regular, monospace`;
+        while (
+          ctx.measureText(animatedMetric).width > metricMaxW &&
+          metricFontSize > 30
+        ) {
+          metricFontSize -= 4;
+          ctx.font = `800 ${metricFontSize}px ui-monospace, SFMono-Regular, monospace`;
+        }
         ctx.fillStyle = accent;
-        ctx.font = "800 68px monospace";
-        ctx.fillText(scene.metricValue || "98%", panelX + 36, panelY + 110);
+        ctx.fillText(animatedMetric, panelX + 32, panelY + 106);
 
-        // 动态增长柱状条
-        const barBaseY = panelY + panelH - 56;
-        const barMaxH = panelH - 220;
-        spec.scenes.slice(0, 4).forEach((s, i) => {
-          const bw = 44;
-          const bx = panelX + 36 + i * 74;
-          const targetH = (Math.max(20, s.metricPercent || 60) / 100) * barMaxH;
-          const curH = targetH * (i === sceneIdx ? enter : 0.72);
-          ctx.fillStyle = i === sceneIdx ? accent : "rgba(255,255,255,0.2)";
+        // 按实际幕数等分分布的柱状图（不再越界或只画 4 根）
+        const barAreaX = panelX + 32;
+        const barAreaW = panelW - 64;
+        const barBaseY = panelY + panelH - 46;
+        const barMaxH = panelH - 210;
+        const count = Math.max(1, spec.scenes.length);
+        const gap = Math.max(12, Math.min(24, barAreaW * 0.06));
+        const bw = Math.min(54, (barAreaW - gap * (count - 1)) / count);
+        const totalBarsW = bw * count + gap * (count - 1);
+        const startBx = barAreaX + (barAreaW - totalBarsW) / 2;
+
+        spec.scenes.forEach((s, i) => {
+          const bx = startBx + i * (bw + gap);
+          const pct = Math.max(20, Math.min(100, s.metricPercent || 60));
+          const targetH = (pct / 100) * barMaxH;
+          const curH = targetH * (i === sceneIdx ? pop : 0.72);
+          ctx.fillStyle = i === sceneIdx ? accent : "rgba(255,255,255,0.18)";
           drawRoundedRect(ctx, bx, barBaseY - curH, bw, curH, 10);
           ctx.fill();
+
+          // 底部序号下标
+          ctx.fillStyle =
+            i === sceneIdx ? "#F8FAFC" : "rgba(255,255,255,0.45)";
+          ctx.font = "600 13px ui-monospace, SFMono-Regular, monospace";
+          ctx.textAlign = "center";
+          ctx.fillText(
+            String(i + 1).padStart(2, "0"),
+            bx + bw / 2,
+            barBaseY + 24
+          );
+          ctx.textAlign = "left";
         });
+
+        ctx.restore();
       } else {
-        // ---- 模板 3：竖屏 9:16 口播高亮字幕 ----
-        ctx.fillStyle = "#121216";
+        // ---- 模板 3：竖屏 9:16 口播高亮字幕（精准居中高亮框 + 自动反色） ----
+        ctx.fillStyle = "#0F1115";
         ctx.fillRect(0, 0, W, H);
 
         if (refImgRef.current) {
           ctx.save();
-          ctx.globalAlpha = 0.32;
-          ctx.drawImage(refImgRef.current, 0, 0, W, H);
+          ctx.globalAlpha = 0.34;
+          drawImageCover(ctx, refImgRef.current, 0, 0, W, H);
           ctx.restore();
         }
 
         const vg = ctx.createLinearGradient(0, 0, 0, H);
-        vg.addColorStop(0, "rgba(18,18,22,0.55)");
-        vg.addColorStop(0.5, "rgba(18,18,22,0.3)");
-        vg.addColorStop(1, "rgba(18,18,22,0.92)");
+        vg.addColorStop(0, "rgba(15,17,21,0.62)");
+        vg.addColorStop(0.5, "rgba(15,17,21,0.34)");
+        vg.addColorStop(1, "rgba(15,17,21,0.92)");
         ctx.fillStyle = vg;
         ctx.fillRect(0, 0, W, H);
 
-        // 顶部标签
-        ctx.fillStyle = accent;
-        drawRoundedRect(ctx, (W - 180) / 2, 160, 180, 42, 21);
-        ctx.fill();
-        ctx.fillStyle = "#181818";
-        ctx.font = "bold 20px monospace";
-        ctx.textAlign = "center";
-        ctx.fillText(scene.kicker, W / 2, 188);
-
-        // 居中弹跳大字
-        const scale = 0.88 + 0.12 * enter;
         ctx.save();
-        ctx.translate(W / 2, H * 0.48);
+        ctx.globalAlpha = stageAlpha;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        // 顶部标签
+        const kickerText = scene.kicker || String(sceneIdx + 1).padStart(2, "0");
+        ctx.font = "700 20px ui-monospace, SFMono-Regular, monospace";
+        const kw = Math.max(96, ctx.measureText(kickerText).width + 44);
+        ctx.fillStyle = accent;
+        drawRoundedRect(ctx, (W - kw) / 2, 168, kw, 44, 22);
+        ctx.fill();
+        ctx.fillStyle = accentInk;
+        ctx.fillText(kickerText, W / 2, 190);
+
+        // 居中弹性大字（textBaseline = middle 保证高亮框绝对居中）
+        const scale = 0.9 + 0.1 * pop;
+        ctx.save();
+        ctx.translate(W / 2, H * 0.46);
         ctx.scale(scale, scale);
-        ctx.fillStyle = "#FFFFFF";
-        ctx.font = "900 66px 'PingFang SC', 'Microsoft YaHei', sans-serif";
-        const hLines = wrapText(ctx, scene.headline, W - 120).slice(0, 3);
+        ctx.font = "900 62px 'PingFang SC', 'Microsoft YaHei', sans-serif";
+        const hLines = wrapText(ctx, scene.headline, W - 128).slice(0, 3);
+        const lineStep = 94;
         hLines.forEach((ln, i) => {
-          const y = (i - (hLines.length - 1) / 2) * 86;
+          const cy = (i - (hLines.length - 1) / 2) * lineStep;
           if (i === 0) {
             const lw = ctx.measureText(ln).width;
             ctx.fillStyle = accent;
-            drawRoundedRect(ctx, -lw / 2 - 16, y - 54, lw + 32, 72, 16);
+            drawRoundedRect(ctx, -lw / 2 - 22, cy - 42, lw + 44, 84, 18);
             ctx.fill();
-            ctx.fillStyle = "#181818";
+            ctx.fillStyle = accentInk;
           } else {
             ctx.fillStyle = "#FFFFFF";
           }
-          ctx.fillText(ln, 0, y);
+          ctx.fillText(ln, 0, cy);
         });
         ctx.restore();
 
-        // 底部字幕条
-        ctx.fillStyle = "rgba(255,255,255,0.88)";
-        ctx.font = "600 32px 'PingFang SC', 'Microsoft YaHei', sans-serif";
-        wrapText(ctx, scene.subtitle, W - 120)
-          .slice(0, 3)
-          .forEach((ln, i) => {
-            ctx.fillText(ln, W / 2, H * 0.72 + i * 48);
+        // 底部半透明字幕条（提升可读性）
+        if (scene.subtitle?.trim()) {
+          ctx.font = "600 30px 'PingFang SC', 'Microsoft YaHei', sans-serif";
+          const subLines = wrapText(ctx, scene.subtitle, W - 140).slice(0, 3);
+          const boxH = subLines.length * 46 + 34;
+          const boxY = H * 0.72;
+          ctx.fillStyle = "rgba(15, 17, 21, 0.56)";
+          drawRoundedRect(ctx, 48, boxY, W - 96, boxH, 20);
+          ctx.fill();
+          ctx.fillStyle = "rgba(255,255,255,0.92)";
+          subLines.forEach((ln, i) => {
+            ctx.fillText(ln, W / 2, boxY + 40 + i * 46);
           });
-        ctx.textAlign = "left";
+        }
+
+        ctx.restore();
       }
 
-      // 底部全局进度细条
-      ctx.fillStyle = "rgba(255,255,255,0.18)";
-      ctx.fillRect(0, H - 8, W, 8);
+      // 底部全局细进度条
+      ctx.fillStyle = "rgba(255,255,255,0.16)";
+      ctx.fillRect(0, H - 6, W, 6);
       ctx.fillStyle = accent;
-      ctx.fillRect(0, H - 8, W * Math.min(1, t / totalDur), 8);
+      ctx.fillRect(0, H - 6, W * Math.min(1, t / totalDur), 6);
 
-      // 免费档位角标水印（SVIP / 极速通道自动去水印）
+      // 免费档水印（SVIP/极速自动无水印）
       if (spec.watermark) {
-        ctx.fillStyle = "rgba(24,24,24,0.65)";
-        drawRoundedRect(ctx, W - 210, 20, 186, 32, 16);
+        ctx.fillStyle = "rgba(17,17,17,0.68)";
+        drawRoundedRect(ctx, W - 196, 20, 174, 30, 15);
         ctx.fill();
         ctx.fillStyle = "#FFFFFF";
-        ctx.font = "bold 14px monospace";
-        ctx.fillText("MotionCopy · Free", W - 192, 41);
-      }
-
-      // 局部幕进度指示
-      if (localProgress >= 0 && onActiveSceneChange) {
-        // 仅在渲染需要时由播放循环同步
+        ctx.font = "600 13px ui-monospace, SFMono-Regular, monospace";
+        ctx.textBaseline = "middle";
+        ctx.textAlign = "center";
+        ctx.fillText("MotionCopy · Free", W - 109, 35);
       }
 
       ctx.restore();
     },
-    [spec, totalDur, onActiveSceneChange]
+    [spec, totalDur, locateSceneIndex, refImgVersion]
   );
 
-  // 实时绘制当前帧
+  // 实时绘制当前帧（并在播放时将当前分镜同步通知外部高亮）
   useEffect(() => {
     drawFrame(currentTime);
-  }, [currentTime, drawFrame]);
+    const idx = locateSceneIndex(currentTime);
+    if (playing && idx !== lastSceneIdxRef.current) {
+      lastSceneIdxRef.current = idx;
+      onActiveSceneChange?.(idx);
+    }
+  }, [currentTime, drawFrame, locateSceneIndex, playing, onActiveSceneChange]);
 
   // 播放循环
   useEffect(() => {
@@ -396,7 +597,7 @@ export function MotionCanvasPlayer({
     let lastTs = performance.now();
 
     const tick = (now: number) => {
-      const dt = (now - lastTs) / 1000;
+      const dt = Math.min(0.1, (now - lastTs) / 1000);
       lastTs = now;
       setCurrentTime((prev) => {
         const next = prev + dt;
@@ -408,18 +609,30 @@ export function MotionCanvasPlayer({
     return () => cancelAnimationFrame(rafId);
   }, [playing, totalDur]);
 
-  // 浏览器端零服务器算力录制导出 WebM
+  // 浏览器端录制导出 WebM（含实时百分比进度与兼容性兜底）
   async function handleExportWebM() {
+    if (exporting) return;
     const canvas = canvasRef.current;
-    if (!canvas || typeof MediaRecorder === "undefined") return;
+    if (!canvas || typeof MediaRecorder === "undefined") {
+      setExportNotice("当前浏览器不支持 MediaRecorder 导出，请使用 Chrome / Edge");
+      return;
+    }
+    setExportNotice(null);
     setExporting(true);
+    setExportProgress(0);
     setPlaying(false);
     try {
-      const stream = canvas.captureStream(30);
+      const fps = 30;
+      const stream = canvas.captureStream(fps);
       const mimeType = MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
         ? "video/webm;codecs=vp9"
-        : "video/webm";
-      const recorder = new MediaRecorder(stream, { mimeType });
+        : MediaRecorder.isTypeSupported("video/webm;codecs=vp8")
+          ? "video/webm;codecs=vp8"
+          : "video/webm";
+      const recorder = new MediaRecorder(stream, {
+        mimeType,
+        videoBitsPerSecond: 5_000_000,
+      });
       const chunks: BlobPart[] = [];
       recorder.ondataavailable = (ev) => {
         if (ev.data.size > 0) chunks.push(ev.data);
@@ -430,10 +643,12 @@ export function MotionCanvasPlayer({
       });
 
       recorder.start();
-      const fps = 30;
-      const totalFrames = Math.ceil(totalDur * fps);
+      const totalFrames = Math.max(1, Math.ceil(totalDur * fps));
       for (let f = 0; f <= totalFrames; f++) {
-        drawFrame(f / fps);
+        drawFrame(Math.min(totalDur, f / fps));
+        if (f % 5 === 0 || f === totalFrames) {
+          setExportProgress(Math.round((f / totalFrames) * 100));
+        }
         await new Promise((r) => setTimeout(r, 1000 / fps));
       }
       recorder.stop();
@@ -444,15 +659,18 @@ export function MotionCanvasPlayer({
       a.download = `${spec.templateId}-${Date.now()}.webm`;
       a.click();
       URL.revokeObjectURL(url);
+    } catch {
+      setExportNotice("视频录制失败，请重试");
     } finally {
       setExporting(false);
+      setExportProgress(0);
       setPlaying(true);
     }
   }
 
   return (
     <div className="space-y-3">
-      <div className="flex items-center justify-center overflow-hidden rounded-2xl border border-[var(--mc-border)] bg-[#0f0f12]">
+      <div className="flex items-center justify-center overflow-hidden rounded-[20px] bg-[#0B0E14]">
         <canvas
           ref={canvasRef}
           width={spec.width}
@@ -466,11 +684,11 @@ export function MotionCanvasPlayer({
       </div>
 
       {/* 播放与时间轴控制条 */}
-      <div className="flex flex-wrap items-center gap-2.5 rounded-2xl border border-[var(--mc-border)] bg-[var(--mc-bg)] px-3.5 py-2.5">
+      <div className="flex flex-wrap items-center gap-2.5 rounded-2xl bg-[var(--mc-surface-muted)] px-3.5 py-2.5">
         <button
           type="button"
           onClick={() => setPlaying((p) => !p)}
-          aria-label={playing ? "暂停播放" : "继续播放"}
+          aria-label={playing ? "暂停" : "播放"}
           className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[var(--mc-ink)] text-[var(--mc-surface)]"
         >
           {playing ? (
@@ -500,9 +718,11 @@ export function MotionCanvasPlayer({
           value={currentTime}
           onChange={(e) => {
             setPlaying(false);
-            setCurrentTime(Number(e.target.value));
+            const nextT = Number(e.target.value);
+            setCurrentTime(nextT);
+            onActiveSceneChange?.(locateSceneIndex(nextT));
           }}
-          aria-label="拖动时间轴"
+          aria-label="时间轴"
           className="mc-slider flex-1"
         />
 
@@ -514,16 +734,22 @@ export function MotionCanvasPlayer({
           type="button"
           disabled={exporting}
           onClick={() => void handleExportWebM()}
-          className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[var(--mc-accent)] px-3.5 py-1.5 text-xs font-bold text-[var(--mc-accent-ink)] disabled:opacity-50"
+          className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[var(--mc-ink)] px-3.5 py-1.5 text-xs font-semibold text-[var(--mc-surface)] disabled:opacity-50"
         >
           {exporting ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
           ) : (
             <Download className="h-3.5 w-3.5" />
           )}
-          {exporting ? "录制导出中..." : "导出 WebM"}
+          {exporting ? `导出 ${exportProgress}%` : "导出 WebM"}
         </button>
       </div>
+
+      {exportNotice && (
+        <div className="rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-600">
+          {exportNotice}
+        </div>
+      )}
     </div>
   );
 }

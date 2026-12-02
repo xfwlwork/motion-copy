@@ -64,6 +64,10 @@ export default function WorkbenchPage() {
     null
   );
   const [activeSceneIdx, setActiveSceneIdx] = useState<number>(0);
+  const [seekTarget, setSeekTarget] = useState<{
+    sceneIdx: number;
+    nonce: number;
+  } | null>(null);
   const [savingSpec, setSavingSpec] = useState(false);
 
   const [gateReason, setGateReason] = useState<GateReason | null>(null);
@@ -307,6 +311,15 @@ export default function WorkbenchPage() {
       JSON.parse(JSON.stringify(job.scene_spec)) as WorkbenchSceneSpec
     );
     setActiveSceneIdx(0);
+    setSeekTarget(null);
+  }
+
+  function handleSelectScene(idx: number) {
+    setActiveSceneIdx(idx);
+    setSeekTarget((prev) => ({
+      sceneIdx: idx,
+      nonce: (prev?.nonce ?? 0) + 1,
+    }));
   }
 
   function updateSceneField(
@@ -715,7 +728,8 @@ export default function WorkbenchPage() {
               <div className="lg:col-span-7">
                 <MotionCanvasPlayer
                   spec={editingSpec}
-                  activeSceneIdx={activeSceneIdx}
+                  seekTarget={seekTarget}
+                  onActiveSceneChange={setActiveSceneIdx}
                 />
               </div>
 
@@ -746,7 +760,15 @@ export default function WorkbenchPage() {
                 {editingSpec.scenes.map((scene, idx) => (
                   <div
                     key={scene.id}
-                    onClick={() => setActiveSceneIdx(idx)}
+                    onClick={(e) => {
+                      if (
+                        idx === activeSceneIdx &&
+                        (e.target as HTMLElement).tagName === "INPUT"
+                      ) {
+                        return;
+                      }
+                      handleSelectScene(idx);
+                    }}
                     className={`space-y-2 rounded-2xl border p-3 transition ${
                       activeSceneIdx === idx
                         ? "border-[var(--mc-ink)] bg-[var(--mc-surface-muted)]"
