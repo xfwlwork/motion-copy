@@ -482,12 +482,23 @@ async def _capture_media(
 
 
 async def crawl_github_repo(
-    repo_input: str, *, require_qualified: bool = False
+    repo_input: str,
+    *,
+    require_qualified: bool = False,
+    on_stage: Any = None,
 ) -> dict[str, Any] | None:
+    def _emit(stage: str, msg: str, level: str = "INFO"):
+        if on_stage:
+            try:
+                on_stage(stage, msg, level)
+            except Exception:
+                pass
+
     owner, name = parse_repo_input(repo_input)
     full_name = f"{owner}/{name}"
 
     async with httpx.AsyncClient(headers=_gh_headers(), timeout=20.0) as client:
+        _emit("fetch", f"正在拉取仓库元数据与文件树：{full_name}")
         repo_res = await client.get(f"https://api.github.com/repos/{full_name}")
         if repo_res.status_code != 200:
             raise ValueError(f"GitHub API 返回 {repo_res.status_code}：{full_name}")
@@ -547,8 +558,10 @@ async def crawl_github_repo(
         if require_qualified and not is_qualified_motion_repo(
             repo["full_name"], framework, repo.get("language")
         ):
+            _emit("filter", f"命中质量过滤规则，跳过非动效模板/引擎本体：{repo['full_name']} ({framework})", "WARN")
             return None
 
+        _emit("extract", f"已识别框架 {framework}，开始解析结构化参数与轨道")
         if framework == "hyperframes":
             ext_data = _extract_hyperframes(files, tree_paths)
         elif framework == "remotion":
@@ -578,6 +591,7 @@ async def crawl_github_repo(
         categories, style_tags = _infer_categories(
             full_name, repo.get("description") or "", readme, framework
         )
+        _emit("media", f"正在检测并缓存效果视频/封面：{repo['full_name']}")
         media = await _capture_media(
             client,
             slug,
@@ -656,12 +670,18 @@ async def crawl_github_repo(
 
 
 async def search_github_repos(
-    query: str, per_page: int = 10, sort: str = "stars"
+    query: str, per_page: int = 10, sort: str = "stars", page: int = 1
 ) -> list[str]:
     async with httpx.AsyncClient(headers=_gh_headers(), timeout=20.0) as client:
         res = await client.get(
             "https://api.github.com/search/repositories",
-            params={"q": query, "sort": sort, "order": "desc", "per_page": per_page},
+            params={
+                "q": query,
+                "sort": sort,
+                "order": "desc",
+                "per_page": per_page,
+                "page": page,
+            },
         )
         if res.status_code != 200:
             return []

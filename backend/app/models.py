@@ -142,16 +142,86 @@ class CrawlJob(Base):
     __tablename__ = "crawl_jobs"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
-    trigger_type: Mapped[str] = mapped_column(String(24))  # single | batch
+    trigger_type: Mapped[str] = mapped_column(String(24))  # single | batch | scheduled
     target: Mapped[str] = mapped_column(String(300))
-    status: Mapped[str] = mapped_column(String(24), default="running")  # running | success | failed
+    status: Mapped[str] = mapped_column(
+        String(24), default="queued", index=True
+    )  # queued | running | success | partial | failed | cancelled | interrupted
+    current_stage: Mapped[str] = mapped_column(String(32), default="queued")
+    current_target: Mapped[str | None] = mapped_column(String(300), nullable=True)
+
     total_found: Mapped[int] = mapped_column(Integer, default=0)
+    processed_count: Mapped[int] = mapped_column(Integer, default=0)
     created_count: Mapped[int] = mapped_column(Integer, default=0)
     updated_count: Mapped[int] = mapped_column(Integer, default=0)
+    skipped_count: Mapped[int] = mapped_column(Integer, default=0)
     failed_count: Mapped[int] = mapped_column(Integer, default=0)
+    progress_percent: Mapped[int] = mapped_column(Integer, default=0)
+
+    auto_publish: Mapped[bool] = mapped_column(Boolean, default=False)
+    skip_existing: Mapped[bool] = mapped_column(Boolean, default=True)
+    max_limit: Mapped[int] = mapped_column(Integer, default=18)
+    schedule_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+
     log_text: Mapped[str] = mapped_column(Text, default="")
     triggered_by: Mapped[str] = mapped_column(String(64), default="system")
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     finished_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
+    )
+
+
+class CrawlJobLog(Base):
+    __tablename__ = "crawl_job_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    job_id: Mapped[int] = mapped_column(
+        ForeignKey("crawl_jobs.id", ondelete="CASCADE"), index=True
+    )
+    level: Mapped[str] = mapped_column(String(16), default="INFO")  # INFO | SUCCESS | WARN | ERROR
+    stage: Mapped[str] = mapped_column(String(24), default="system")  # discover | fetch | filter | extract | media | save | system
+    target: Mapped[str | None] = mapped_column(String(240), nullable=True)
+    message: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class CrawlJobItem(Base):
+    __tablename__ = "crawl_job_items"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    job_id: Mapped[int] = mapped_column(
+        ForeignKey("crawl_jobs.id", ondelete="CASCADE"), index=True
+    )
+    repo_full_name: Mapped[str] = mapped_column(String(200))
+    template_slug: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    template_title: Mapped[str | None] = mapped_column(String(240), nullable=True)
+    framework: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    outcome: Mapped[str] = mapped_column(String(24))  # created | updated | skipped | failed
+    review_status: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    media_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0)
+    message: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class CrawlerSchedule(Base):
+    __tablename__ = "crawler_schedules"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    interval_minutes: Mapped[int] = mapped_column(Integer, default=360)
+    max_limit: Mapped[int] = mapped_column(Integer, default=20)
+    auto_publish: Mapped[bool] = mapped_column(Boolean, default=False)
+    skip_existing: Mapped[bool] = mapped_column(Boolean, default=True)
+    next_run_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_run_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_job_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
     )

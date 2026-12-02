@@ -1,27 +1,135 @@
 from __future__ import annotations
 
+import asyncio
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from ..auth import require_permissions, serialize_user
-from ..database import get_db
-from ..models import CrawlJob, CrawlerRule, Template, User
+from ..database import SessionLocal, get_db
+from ..models import (
+    CrawlJob,
+    CrawlJobItem,
+    CrawlJobLog,
+    CrawlerRule,
+    CrawlerSchedule,
+    Template,
+    User,
+)
 from ..schemas import (
     AdminTemplateUpdate,
     AdminUserUpdate,
+    CrawlJobDetailOut,
+    CrawlJobItemOut,
+    CrawlJobLogOut,
     CrawlJobOut,
     CrawlRunRequest,
     CrawlerRuleCreate,
     CrawlerRuleOut,
     CrawlerRuleUpdate,
+    CrawlerScheduleCreate,
+    CrawlerScheduleOut,
+    CrawlerScheduleUpdate,
     UserPublic,
 )
-from ..services.crawler import crawl_github_repo, search_github_repos
-from ..services.serializer import apply_dict_to_template, serialize_template
+from ..services.serializer import serialize_template
+from ..services.task_manager import TERMINAL_STATUSES, task_manager
 
 router = APIRouter(prefix="/admin", tags=["admin"])
+
+
+def _serialize_job(j: CrawlJob) -> CrawlJobOut:
+    return CrawlJobOut(
+        id=j.id,
+        trigger_type=j.trigger_type,
+        target=j.target,
+        status=j.status,
+        current_stage=j.current_stage,
+        current_target=j.current_target,
+        total_found=j.total_found,
+        processed_count=j.processed_count,
+        created_count=j.created_count,
+        updated_count=j.updated_count,
+        skipped_count=j.skipped_count,
+        failed_count=j.failed_count,
+        progress_percent=j.progress_percent,
+        auto_publish=j.auto_publish,
+        skip_existing=j.skip_existing,
+        max_limit=j.max_limit,
+        schedule_id=j.schedule_id,
+        log_text=j.log_text,
+        triggered_by=j.triggered_by,
+        started_at=j.started_at,
+        finished_at=j.finished_at,
+    )
+
+
+def _serialize_job_detail(db: Session, j: CrawlJob) -> CrawlJobDetailOut:
+    logs = (
+        db.query(CrawlJobLog)
+        .filter(CrawlJobLog.job_id == j.id)
+        .order_by(CrawlJobLog.id.asc())
+        .all()
+    )
+    items = (
+        db.query(CrawlJobItem)
+        .filter(CrawlJobItem.job_id == j.id)
+        .order_by(CrawlJobItem.id.asc())
+        .all()
+    )
+    base = _serialize_job(j).model_dump()
+    return CrawlJobDetailOut(
+        **base,
+        logs=[
+            CrawlJobLogOut(
+                id=lg.id,
+                job_id=lg.job_id,
+                level=lg.level,
+                stage=lg.stage,
+                target=lg.target,
+                message=lg.message,
+                created_at=lg.created_at,
+            )
+            for lg in logs
+        ],
+        items=[
+            CrawlJobItemOut(
+                id=it.id,
+                job_id=it.job_id,
+                repo_full_name=it.repo_full_name,
+                template_slug=it.template_slug,
+                template_title=it.template_title,
+                framework=it.framework,
+                outcome=it.outcome,
+                review_status=it.review_status,
+                media_status=it.media_status,
+                duration_ms=it.duration_ms,
+                message=it.message,
+                created_at=it.created_at,
+            )
+            for it in items
+        ],
+    )
+
+
+def _serialize_schedule(s: CrawlerSchedule) -> CrawlerScheduleOut:
+    return CrawlerScheduleOut(
+        id=s.id,
+        name=s.name,
+        enabled=s.enabled,
+        interval_minutes=s.interval_minutes,
+        max_limit=s.max_limit,
+        auto_publish=s.auto_publish,
+        skip_existing=s.skip_existing,
+        next_run_at=s.next_run_at,
+        last_run_at=s.last_run_at,
+        last_job_id=s.last_job_id,
+        created_at=s.created_at,
+        updated_at=s.updated_at,
+    )
 
 
 # ============== 1. 广场内容审核与编辑 ============== #
@@ -128,7 +236,6 @@ def admin_update_user(
     if not target:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="用户不存在")
 
-    # 防止最后一个活跃管理员被误降权或停用导致后台锁死
     admin_count = (
         db.query(User).filter(User.role == "admin", User.is_active == True).count()  # noqa: E712
     )
@@ -160,7 +267,7 @@ def admin_update_user(
     return serialize_user(target)
 
 
-# ============== 3. 采集规则与任务管理 ============== #
+# ============== 3. 采集规则管理 ============== #
 
 
 @router.get("/crawler/rules", response_model=list[CrawlerRuleOut])
@@ -255,146 +362,231 @@ def admin_delete_crawler_rule(
     return {"ok": True, "id": rule_id}
 
 
+# ============== 4. 异步采集任务、实时进度与取消 ============== #
+
+
+@router.post("/crawler/run", response_model=CrawlJobOut, status_code=status.HTTP_202_ACCEPTED)
+async def admin_run_crawl(
+    payload: CrawlRunRequest,
+    operator: User = Depends(require_permissions("crawler:manage")),
+    db: Session = Depends(get_db),
+):
+    """创建异步采集任务并立即返回（非阻塞），后台实时推进进度与写日志"""
+    if payload.mode == "single":
+        if not payload.repo_url or not payload.repo_url.strip():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="单仓采集必须填写 GitHub 仓库地址",
+            )
+        target_label = payload.repo_url.strip()
+        skip_existing = False
+    else:
+        target_label = f"batch-rules (limit={payload.limit})"
+        skip_existing = payload.skip_existing
+
+    job = task_manager.enqueue_job(
+        db,
+        trigger_type=payload.mode,
+        target=target_label,
+        triggered_by=operator.username,
+        auto_publish=payload.auto_publish,
+        skip_existing=skip_existing,
+        max_limit=payload.limit,
+    )
+    return _serialize_job(job)
+
+
 @router.get("/crawler/jobs", response_model=list[CrawlJobOut])
 def admin_list_crawl_jobs(
     _operator: User = Depends(require_permissions("crawler:manage")),
     db: Session = Depends(get_db),
 ):
     rows = db.query(CrawlJob).order_by(CrawlJob.started_at.desc()).limit(30).all()
-    return [
-        CrawlJobOut(
-            id=j.id,
-            trigger_type=j.trigger_type,
-            target=j.target,
-            status=j.status,
-            total_found=j.total_found,
-            created_count=j.created_count,
-            updated_count=j.updated_count,
-            failed_count=j.failed_count,
-            log_text=j.log_text,
-            triggered_by=j.triggered_by,
-            started_at=j.started_at,
-            finished_at=j.finished_at,
-        )
-        for j in rows
-    ]
+    return [_serialize_job(j) for j in rows]
 
 
-@router.post("/crawler/run", response_model=CrawlJobOut)
-async def admin_run_crawl(
-    payload: CrawlRunRequest,
-    operator: User = Depends(require_permissions("crawler:manage")),
+@router.get("/crawler/jobs/{job_id}", response_model=CrawlJobDetailOut)
+def admin_get_crawl_job_detail(
+    job_id: int,
+    _operator: User = Depends(require_permissions("crawler:manage")),
     db: Session = Depends(get_db),
 ):
-    target_label = payload.repo_url.strip() if payload.mode == "single" and payload.repo_url else "batch-rules"
-    job = CrawlJob(
-        trigger_type=payload.mode,
-        target=target_label,
-        status="running",
-        triggered_by=operator.username,
-    )
-    db.add(job)
-    db.commit()
-    db.refresh(job)
+    job = db.query(CrawlJob).filter(CrawlJob.id == job_id).first()
+    if not job:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="采集任务不存在")
+    return _serialize_job_detail(db, job)
 
-    logs: list[str] = []
-    # (repo_input, auto_publish, is_seed)
-    repo_targets: list[tuple[str, bool, bool]] = []
 
-    try:
-        if payload.mode == "single":
-            if not payload.repo_url or not payload.repo_url.strip():
-                raise ValueError("单仓采集必须填写 GitHub 仓库地址")
-            repo_targets.append((payload.repo_url.strip(), payload.auto_publish, True))
-        else:
-            rules = (
-                db.query(CrawlerRule)
-                .filter(CrawlerRule.enabled == True)  # noqa: E712
-                .order_by(CrawlerRule.rule_type.asc(), CrawlerRule.id.asc())
-                .all()
-            )
-            seen: set[str] = set()
-            # 优先加入种子仓库，再通过搜索规则发现新仓库
-            for r in rules:
-                if len(repo_targets) >= payload.limit:
-                    break
-                if r.rule_type == "seed_repo":
-                    key = r.value.lower()
-                    if key not in seen:
-                        seen.add(key)
-                        repo_targets.append((r.value, r.auto_publish or payload.auto_publish, True))
-            for r in rules:
-                if len(repo_targets) >= payload.limit:
-                    break
-                if r.rule_type == "search_query":
-                    found = await search_github_repos(r.value, per_page=10, sort="stars")
-                    logs.append(f"[Search] {r.value} -> {len(found)} 个候选仓库")
-                    for full_name in found:
-                        if len(repo_targets) >= payload.limit:
-                            break
-                        key = full_name.lower()
-                        if key not in seen:
-                            seen.add(key)
-                            repo_targets.append(
-                                (full_name, r.auto_publish or payload.auto_publish, False)
-                            )
+@router.post("/crawler/jobs/{job_id}/cancel", response_model=CrawlJobOut)
+def admin_cancel_crawl_job(
+    job_id: int,
+    _operator: User = Depends(require_permissions("crawler:manage")),
+    db: Session = Depends(get_db),
+):
+    job = db.query(CrawlJob).filter(CrawlJob.id == job_id).first()
+    if not job:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="采集任务不存在")
+    if job.status in TERMINAL_STATUSES:
+        return _serialize_job(job)
 
-        job.total_found = len(repo_targets)
-        created = 0
-        updated = 0
-        failed = 0
-
-        for repo_input, auto_pub, is_seed in repo_targets:
-            try:
-                data = await crawl_github_repo(repo_input, require_qualified=not is_seed)
-                if data is None:
-                    logs.append(f"- 过滤非动效模板/引擎本体：{repo_input}")
-                    continue
-                existing = db.query(Template).filter(Template.slug == data["slug"]).first()
-                if existing:
-                    apply_dict_to_template(existing, data)
-                    updated += 1
-                    logs.append(
-                        f"✓ 更新：{data['repoFullName']} ({data['framework']}, media={data['media'].get('status')}, status={existing.review_status})"
-                    )
-                else:
-                    init_status = "published" if auto_pub else "pending"
-                    new_tpl = apply_dict_to_template(Template(), data, review_status=init_status)
-                    db.add(new_tpl)
-                    created += 1
-                    logs.append(
-                        f"+ 新增：{data['repoFullName']} ({data['framework']}, media={data['media'].get('status')}, status={init_status})"
-                    )
-                db.commit()
-            except Exception as exc:
-                failed += 1
-                logs.append(f"✗ 失败：{repo_input} -> {exc}")
-
-        job.created_count = created
-        job.updated_count = updated
-        job.failed_count = failed
-        job.status = "success" if (created + updated > 0 or failed == 0) else "failed"
-    except Exception as exc:
-        job.status = "failed"
-        job.failed_count += 1
-        logs.append(f"✗ 任务异常：{exc}")
-    finally:
-        job.log_text = "\n".join(logs)
+    signalled = task_manager.request_cancel(job_id)
+    if not signalled:
+        job.status = "cancelled"
+        job.current_stage = "cancelled"
         job.finished_at = datetime.now(timezone.utc)
         db.commit()
         db.refresh(job)
+    return _serialize_job(job)
 
-    return CrawlJobOut(
-        id=job.id,
-        trigger_type=job.trigger_type,
-        target=job.target,
-        status=job.status,
-        total_found=job.total_found,
-        created_count=job.created_count,
-        updated_count=job.updated_count,
-        failed_count=job.failed_count,
-        log_text=job.log_text,
-        triggered_by=job.triggered_by,
-        started_at=job.started_at,
-        finished_at=job.finished_at,
+
+@router.get("/crawler/jobs/{job_id}/stream")
+async def admin_stream_crawl_job(
+    job_id: int,
+    _operator: User = Depends(require_permissions("crawler:manage")),
+):
+    """SSE 实时推送任务状态、进度、过程日志与结果明细，到达终态自动结束流"""
+
+    async def event_generator():
+        last_signature = ""
+        for _ in range(600):  # 最长 10 分钟保护
+            db = SessionLocal()
+            try:
+                job = db.query(CrawlJob).filter(CrawlJob.id == job_id).first()
+                if not job:
+                    yield f"event: error\ndata: {json.dumps({'detail': '任务不存在'}, ensure_ascii=False)}\n\n"
+                    return
+                detail = _serialize_job_detail(db, job)
+                payload = detail.model_dump(mode="json")
+                sig = f"{detail.status}:{detail.processed_count}:{detail.progress_percent}:{len(detail.logs)}:{len(detail.items)}:{detail.current_target}"
+                if sig != last_signature:
+                    last_signature = sig
+                    yield f"event: progress\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+                if detail.status in TERMINAL_STATUSES:
+                    yield f"event: done\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+                    return
+            finally:
+                db.close()
+            await asyncio.sleep(1.0)
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+# ============== 5. 定时采集计划管理 ============== #
+
+
+@router.get("/crawler/schedules", response_model=list[CrawlerScheduleOut])
+def admin_list_schedules(
+    _operator: User = Depends(require_permissions("crawler:manage")),
+    db: Session = Depends(get_db),
+):
+    rows = db.query(CrawlerSchedule).order_by(CrawlerSchedule.id.asc()).all()
+    return [_serialize_schedule(s) for s in rows]
+
+
+@router.post(
+    "/crawler/schedules",
+    response_model=CrawlerScheduleOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def admin_create_schedule(
+    payload: CrawlerScheduleCreate,
+    _operator: User = Depends(require_permissions("crawler:manage")),
+    db: Session = Depends(get_db),
+):
+    now = datetime.now(timezone.utc)
+    sched = CrawlerSchedule(
+        name=payload.name.strip(),
+        enabled=payload.enabled,
+        interval_minutes=payload.interval_minutes,
+        max_limit=payload.max_limit,
+        auto_publish=payload.auto_publish,
+        skip_existing=payload.skip_existing,
+        next_run_at=now + timedelta(minutes=payload.interval_minutes) if payload.enabled else None,
+    )
+    db.add(sched)
+    db.commit()
+    db.refresh(sched)
+    return _serialize_schedule(sched)
+
+
+@router.patch("/crawler/schedules/{schedule_id}", response_model=CrawlerScheduleOut)
+def admin_update_schedule(
+    schedule_id: int,
+    payload: CrawlerScheduleUpdate,
+    _operator: User = Depends(require_permissions("crawler:manage")),
+    db: Session = Depends(get_db),
+):
+    sched = db.query(CrawlerSchedule).filter(CrawlerSchedule.id == schedule_id).first()
+    if not sched:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="定时计划不存在")
+    now = datetime.now(timezone.utc)
+    if payload.name is not None:
+        sched.name = payload.name.strip()
+    if payload.interval_minutes is not None:
+        sched.interval_minutes = payload.interval_minutes
+    if payload.max_limit is not None:
+        sched.max_limit = payload.max_limit
+    if payload.auto_publish is not None:
+        sched.auto_publish = payload.auto_publish
+    if payload.skip_existing is not None:
+        sched.skip_existing = payload.skip_existing
+    if payload.enabled is not None:
+        sched.enabled = payload.enabled
+    if sched.enabled:
+        sched.next_run_at = now + timedelta(minutes=sched.interval_minutes)
+    else:
+        sched.next_run_at = None
+
+    db.commit()
+    db.refresh(sched)
+    return _serialize_schedule(sched)
+
+
+@router.delete("/crawler/schedules/{schedule_id}")
+def admin_delete_schedule(
+    schedule_id: int,
+    _operator: User = Depends(require_permissions("crawler:manage")),
+    db: Session = Depends(get_db),
+):
+    deleted = db.query(CrawlerSchedule).filter(CrawlerSchedule.id == schedule_id).delete()
+    if not deleted:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="定时计划不存在")
+    db.commit()
+    return {"ok": True, "id": schedule_id}
+
+
+@router.post(
+    "/crawler/schedules/{schedule_id}/trigger",
+    response_model=CrawlJobOut,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def admin_trigger_schedule_now(
+    schedule_id: int,
+    operator: User = Depends(require_permissions("crawler:manage")),
+    db: Session = Depends(get_db),
+):
+    sched = db.query(CrawlerSchedule).filter(CrawlerSchedule.id == schedule_id).first()
+    if not sched:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="定时计划不存在")
+
+    now = datetime.now(timezone.utc)
+    job = task_manager.enqueue_job(
+        db,
+        trigger_type="scheduled",
+        target=f"schedule:{sched.name}",
+        triggered_by=operator.username,
+        auto_publish=sched.auto_publish,
+        skip_existing=sched.skip_existing,
+        max_limit=sched.max_limit,
+        schedule_id=sched.id,
+    )
+    sched.last_run_at = now
+    sched.last_job_id = job.id
+    if sched.enabled:
+        sched.next_run_at = now + timedelta(minutes=sched.interval_minutes)
+    db.commit()
+    return _serialize_job(job)

@@ -3,22 +3,52 @@ from __future__ import annotations
 import json
 import os
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from .auth import hash_password
 from .config import settings
 from .database import Base, SessionLocal, engine
-from .models import CrawlerRule, Template, User
+from .models import CrawlerRule, CrawlerSchedule, Template, User
 from .routers import admin, auth, templates
 from .services.serializer import apply_dict_to_template
+from .services.task_manager import task_manager
+
+
+def _ensure_sqlite_migrations() -> None:
+    """无损为既有 SQLite 的 crawl_jobs 表补齐 V1.1 进度追踪列"""
+    if not settings.DATABASE_URL.startswith("sqlite"):
+        return
+    required_cols = [
+        ("current_stage", "VARCHAR(32) NOT NULL DEFAULT 'done'"),
+        ("current_target", "VARCHAR(300)"),
+        ("processed_count", "INTEGER NOT NULL DEFAULT 0"),
+        ("skipped_count", "INTEGER NOT NULL DEFAULT 0"),
+        ("progress_percent", "INTEGER NOT NULL DEFAULT 100"),
+        ("auto_publish", "BOOLEAN NOT NULL DEFAULT 0"),
+        ("skip_existing", "BOOLEAN NOT NULL DEFAULT 1"),
+        ("max_limit", "INTEGER NOT NULL DEFAULT 18"),
+        ("schedule_id", "INTEGER"),
+    ]
+    with engine.begin() as conn:
+        rows = conn.execute(text("PRAGMA table_info(crawl_jobs)")).fetchall()
+        existing = {row[1] for row in rows}
+        if not existing:
+            return
+        for col_name, col_ddl in required_cols:
+            if col_name not in existing:
+                conn.execute(
+                    text(f"ALTER TABLE crawl_jobs ADD COLUMN {col_name} {col_ddl}")
+                )
 
 
 def _seed_initial_data(db: Session) -> None:
-    """首次启动时幂等迁移已有模板库与默认采集规则"""
-    # 1. 从 data/templates.json 迁移已有 6 条真实开源模板（设为 published）
+    """首次启动时幂等迁移已有模板库、默认采集规则与默认定时计划"""
+    # 1. 从 data/templates.json 迁移已有开源模板（设为 published）
     if db.query(Template).count() == 0 and settings.LEGACY_JSON_PATH.exists():
         try:
             raw = json.loads(settings.LEGACY_JSON_PATH.read_text(encoding="utf-8"))
@@ -33,9 +63,8 @@ def _seed_initial_data(db: Session) -> None:
             db.rollback()
             print(f"[MotionCopy] 迁移 templates.json 失败：{exc}")
 
-    # 2. 幂等补齐经实测验证的高质量采集规则（涵盖 HyperFrames / Vibe Motion / Remotion / Motion Canvas）
+    # 2. 幂等补齐经实测验证的高质量采集规则
     curated_rules = [
-        # ---- 精选种子仓库（Seed Repos） ----
         ("seed_repo", "nolangz/popup-book-constraints", True, True, "HyperFrames 立体书定格动效（6 项可调定格参数）"),
         ("seed_repo", "heygen-com/hyperframes-launch-video", True, False, "HyperFrames 官方发布宣传片作品"),
         ("seed_repo", "heygen-com/website-to-hyperframes-demo", True, False, "网站内容自动转 HyperFrames 动效 Demo"),
@@ -49,7 +78,6 @@ def _seed_initial_data(db: Session) -> None:
         ("seed_repo", "remotion-dev/template-prompt-to-motion-graphics-saas", True, False, "Prompt 生成 SaaS MG 动效模板"),
         ("seed_repo", "BretHudson/animation-practice", True, False, "Motion Canvas 开源动效作品集"),
         ("seed_repo", "danferns/motion-canvas-typewriter", True, False, "Motion Canvas 打字机动态排版组件"),
-        # ---- 经实测零语法噪声的 GitHub 搜索规则 ----
         ("search_query", '"hyperframes.heygen.com" in:readme -repo:heygen-com/hyperframes', True, False, "发现社区 HyperFrames 开源作品（360+ 候选）"),
         ("search_query", "org:vibe-motion", True, False, "同步 Vibe Motion 社区官方动效与工作流仓库"),
         ("search_query", "org:remotion-dev template", True, False, "同步 Remotion 官方全系列动效模板"),
@@ -70,7 +98,6 @@ def _seed_initial_data(db: Session) -> None:
                 )
             )
             added_any = True
-    # 清理早期宽泛或重复旧规则（如有）
     legacy_old = db.query(CrawlerRule).filter(
         CrawlerRule.value == "topic:remotion template OR animation stars:>20"
     ).first()
@@ -80,7 +107,23 @@ def _seed_initial_data(db: Session) -> None:
     if added_any:
         db.commit()
 
-    # 3. 若显式配置了环境变量 SEED_ADMIN_PASSWORD，且尚无管理员，则初始化管理员
+    # 3. 首次初始化默认定时采集计划（每 6 小时自动增量发现新模板，默认先审后发）
+    if db.query(CrawlerSchedule).count() == 0:
+        now = datetime.now(timezone.utc)
+        db.add(
+            CrawlerSchedule(
+                name="每日增量发现（HyperFrames / Remotion / Motion Canvas）",
+                enabled=True,
+                interval_minutes=360,
+                max_limit=20,
+                auto_publish=False,
+                skip_existing=True,
+                next_run_at=now + timedelta(minutes=360),
+            )
+        )
+        db.commit()
+
+    # 4. 若显式配置了环境变量 SEED_ADMIN_PASSWORD，且尚无管理员，则初始化管理员
     seed_pw = os.getenv("SEED_ADMIN_PASSWORD", "").strip()
     if seed_pw and db.query(User).filter(User.role == "admin").first() is None:
         admin_username = os.getenv("SEED_ADMIN_USERNAME", "admin").strip()
@@ -100,18 +143,24 @@ def _seed_initial_data(db: Session) -> None:
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     Base.metadata.create_all(bind=engine)
+    _ensure_sqlite_migrations()
+    task_manager.mark_interrupted_jobs()
     db = SessionLocal()
     try:
         _seed_initial_data(db)
     finally:
         db.close()
-    yield
+    task_manager.start_scheduler()
+    try:
+        yield
+    finally:
+        await task_manager.stop_scheduler()
 
 
 app = FastAPI(
     title="MotionCopy API",
-    version="1.0.0",
-    description="MotionCopy Python FastAPI 后端：开源 Vibe Motion 模板库、RBAC 权限认证与采集审核管理。",
+    version="1.1.0",
+    description="MotionCopy Python FastAPI 后端：开源 Vibe Motion 模板库、RBAC 权限认证与异步/定时采集审核管理。",
     lifespan=lifespan,
 )
 
@@ -126,7 +175,7 @@ app.add_middleware(
 
 @app.get("/api/v1/health")
 def health_check():
-    return {"status": "ok", "service": "motioncopy-fastapi", "version": "1.0.0"}
+    return {"status": "ok", "service": "motioncopy-fastapi", "version": "1.1.0"}
 
 
 app.include_router(auth.router, prefix="/api/v1")

@@ -109,7 +109,33 @@ class CrawlRunRequest(BaseModel):
     mode: Literal["single", "batch"] = "single"
     repo_url: str | None = None
     auto_publish: bool = False
+    skip_existing: bool = True
     limit: int = Field(default=18, ge=1, le=50)
+
+
+class CrawlJobLogOut(BaseModel):
+    id: int
+    job_id: int
+    level: str
+    stage: str
+    target: str | None
+    message: str
+    created_at: datetime
+
+
+class CrawlJobItemOut(BaseModel):
+    id: int
+    job_id: int
+    repo_full_name: str
+    template_slug: str | None
+    template_title: str | None
+    framework: str | None
+    outcome: str
+    review_status: str | None
+    media_status: str | None
+    duration_ms: int
+    message: str
+    created_at: datetime
 
 
 class CrawlJobOut(BaseModel):
@@ -117,11 +143,58 @@ class CrawlJobOut(BaseModel):
     trigger_type: str
     target: str
     status: str
+    current_stage: str
+    current_target: str | None
     total_found: int
+    processed_count: int
     created_count: int
     updated_count: int
+    skipped_count: int
     failed_count: int
+    progress_percent: int
+    auto_publish: bool
+    skip_existing: bool
+    max_limit: int
+    schedule_id: int | None
     log_text: str
     triggered_by: str
     started_at: datetime
     finished_at: datetime | None
+
+
+class CrawlJobDetailOut(CrawlJobOut):
+    logs: list[CrawlJobLogOut] = []
+    items: list[CrawlJobItemOut] = []
+
+
+class CrawlerScheduleCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=100)
+    enabled: bool = True
+    interval_minutes: int = Field(default=360, ge=5, le=10080)
+    max_limit: int = Field(default=20, ge=1, le=50)
+    auto_publish: bool = False
+    skip_existing: bool = True
+
+
+class CrawlerScheduleUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=100)
+    enabled: bool | None = None
+    interval_minutes: int | None = Field(default=None, ge=5, le=10080)
+    max_limit: int | None = Field(default=None, ge=1, le=50)
+    auto_publish: bool | None = None
+    skip_existing: bool | None = None
+
+
+class CrawlerScheduleOut(BaseModel):
+    id: int
+    name: str
+    enabled: bool
+    interval_minutes: int
+    max_limit: int
+    auto_publish: bool
+    skip_existing: bool
+    next_run_at: datetime | None
+    last_run_at: datetime | None
+    last_job_id: int | None
+    created_at: datetime
+    updated_at: datetime

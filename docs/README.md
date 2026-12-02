@@ -9,4 +9,5 @@
 | **V0.1** | 已完成 | 初代 MVP：GitHub 多框架抓取（HyperFrames / Remotion）、结构化参数抽取、本地 JSON 存储与暗黑展示站 | `e5f5f1f` ~ `c1ba158` |
 | **V0.2** | 已完成 | 参考 motionface.cc 改版暖纸白 + 酸橙绿画廊视觉、5 大创作者场景分类、可播放 Hero 流程图与卡片快捷菜单 | `b4e63f9` ~ `73661d4` |
 | **V0.3** | 已完成 | 交互式 Remix 工作台（Diff 成品 Prompt，0 占位符）、侧滑预览抽屉、行优先瀑布流、URL 筛选、Logo 过滤与三步收录向导 | [v0.3-ui-audit-and-redesign.md](./v0.3-ui-audit-and-redesign.md) (`288e8b1` ~ `53de3b9`) |
-| **V1.0** | 已完成 | 建立独立产品形态：左侧可折叠抽屉导航（首页/广场/制作/我的）、可配置颜色主题、Python FastAPI 后端、RBAC 权限后台管理（内容审核编辑 / 用户管理 / 采集管理） | [v1.0-architecture-and-ui-design.md](./v1.0-architecture-and-ui-design.md) |
+| **V1.0** | 已完成 | 建立独立产品形态：左侧可折叠抽屉导航（首页/广场/制作/我的）、可配置颜色主题、Python FastAPI 后端、RBAC 权限后台管理（内容审核编辑 / 用户管理 / 采集管理） | [v1.0-architecture-and-ui-design.md](./v1.0-architecture-and-ui-design.md) (`590d178` ~ `1ea6ded`) |
+| **V1.1** | 已完成 | 异步非阻塞采集队列、实时进度看板（SSE + 轮询兜底）、结构化过程日志与结果明细表、后台可视化定时采集调度与翻页去重扩量 | [v1.1-async-crawler-and-scheduler.md](./v1.1-async-crawler-and-scheduler.md) |
