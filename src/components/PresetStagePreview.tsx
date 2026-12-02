@@ -19,7 +19,7 @@ export function PresetStagePreview({
     return (
       <div className="relative flex aspect-[16/10] w-full items-center justify-center overflow-hidden rounded-[16px] bg-[#F5F6F8]">
         <div
-          className="mc-anim-tilt relative flex h-[58%] w-[64%] flex-col justify-between rounded-2xl p-3.5 shadow-[0_14px_30px_-14px_rgba(37,99,235,0.45)]"
+          className="mc-anim-tilt transform-gpu will-change-transform relative flex h-[58%] w-[64%] flex-col justify-between rounded-2xl p-3.5 shadow-[0_14px_30px_-14px_rgba(37,99,235,0.45)]"
           style={{
             background: `linear-gradient(135deg, ${accentColor}, #6366F1 62%, #E0E7FF)`,
           }}

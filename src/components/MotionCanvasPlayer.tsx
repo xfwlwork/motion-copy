@@ -17,12 +17,12 @@ function easeOutCubic(t: number): number {
 
 function easeOutBack(t: number): number {
   const c = Math.max(0, Math.min(1, t));
-  const c1 = 1.35;
+  const c1 = 1.2;
   const c3 = c1 + 1;
   return 1 + c3 * Math.pow(c - 1, 3) + c1 * Math.pow(c - 1, 2);
 }
 
-/** 根据背景色相对亮度自动选择可读反色文字（避免深底黑字 / 亮底白字） */
+/** 根据背景色相对亮度自动选择可读反色文字 */
 function getContrastInk(hexColor: string): string {
   const clean = hexColor.replace("#", "").trim();
   const full =
@@ -77,7 +77,7 @@ function drawRoundedRect(
   ctx.closePath();
 }
 
-/** 等比居中裁剪绘制（object-cover 效果），彻底避免参考图拉伸变形 */
+/** 等比居中裁剪绘制（object-cover） */
 function drawImageCover(
   ctx: CanvasRenderingContext2D,
   img: HTMLImageElement,
@@ -105,7 +105,7 @@ function drawImageCover(
   ctx.drawImage(img, sx, sy, sw, sh, x, y, w, h);
 }
 
-/** 解析指标字符串实现 Count-Up 数字滚动增长（如 420% / 10,000+ / 180分钟） */
+/** 解析指标字符串实现 Count-Up 数字滚动增长 */
 function formatAnimatedMetric(raw: string, progress: number): string {
   const trimmed = (raw || "98%").trim();
   const match = trimmed.match(/^([^\d-]*)(\d+(?:,\d{3})*(?:\.\d+)?)(.*)$/);
@@ -135,12 +135,22 @@ export function MotionCanvasPlayer({
 }: MotionCanvasPlayerProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const refImgRef = useRef<HTMLImageElement | null>(null);
+  const dotBgCacheRef = useRef<{
+    w: number;
+    h: number;
+    canvas: HTMLCanvasElement;
+  } | null>(null);
+
+  // 高频时间轴由 ref 驱动，避免 60fps 反复触发 React 重渲染
+  const timeRef = useRef<number>(0);
   const lastSceneIdxRef = useRef<number>(-1);
   const scenesRef = useRef<WorkbenchScene[]>(spec.scenes);
   scenesRef.current = spec.scenes;
+  const onSceneChangeRef = useRef(onActiveSceneChange);
+  onSceneChangeRef.current = onActiveSceneChange;
 
   const [playing, setPlaying] = useState(true);
-  const [currentTime, setCurrentTime] = useState(0);
+  const [uiTime, setUiTime] = useState(0);
   const [refImgVersion, setRefImgVersion] = useState(0);
   const [exporting, setExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState(0);
@@ -148,7 +158,34 @@ export function MotionCanvasPlayer({
 
   const totalDur = Math.max(1, spec.totalDurationSec || 6);
 
-  // 加载参考图片并在加载完成后主动触发重绘（即使暂停态也能立刻显示）
+  // 预渲染纸艺点阵背景到离屏画布（全生命周期仅生成 1 次，杜绝每帧 460+ 次路径提交）
+  const getDotGridBg = useCallback((W: number, H: number): HTMLCanvasElement => {
+    const cached = dotBgCacheRef.current;
+    if (cached && cached.w === W && cached.h === H) {
+      return cached.canvas;
+    }
+    const off = document.createElement("canvas");
+    off.width = W;
+    off.height = H;
+    const octx = off.getContext("2d");
+    if (octx) {
+      octx.fillStyle = "#F3F4F6";
+      octx.fillRect(0, 0, W, H);
+      octx.fillStyle = "rgba(17,17,17,0.07)";
+      octx.beginPath();
+      for (let gx = 40; gx < W; gx += 44) {
+        for (let gy = 40; gy < H; gy += 44) {
+          octx.moveTo(gx + 1.3, gy);
+          octx.arc(gx, gy, 1.3, 0, Math.PI * 2);
+        }
+      }
+      octx.fill();
+    }
+    dotBgCacheRef.current = { w: W, h: H, canvas: off };
+    return off;
+  }, []);
+
+  // 加载参考图片并在完成后主动触发重绘
   useEffect(() => {
     if (!spec.referenceImageUrl) {
       refImgRef.current = null;
@@ -174,16 +211,6 @@ export function MotionCanvasPlayer({
     };
   }, [spec.referenceImageUrl]);
 
-  // 仅在外部显式点击某幕时跳转并暂停定格，避免局部改字时跳帧或自动切幕
-  useEffect(() => {
-    if (!seekTarget) return;
-    const target = scenesRef.current[seekTarget.sceneIdx];
-    if (target) {
-      setPlaying(false);
-      setCurrentTime(target.startSec + Math.min(1.05, target.durationSec * 0.45));
-    }
-  }, [seekTarget]);
-
   const locateSceneIndex = useCallback(
     (t: number): number => {
       if (spec.scenes.length === 0) return 0;
@@ -202,7 +229,7 @@ export function MotionCanvasPlayer({
     (t: number) => {
       const canvas = canvasRef.current;
       if (!canvas) return;
-      const ctx = canvas.getContext("2d");
+      const ctx = canvas.getContext("2d", { alpha: false });
       if (!ctx) return;
 
       const W = canvas.width;
@@ -225,8 +252,8 @@ export function MotionCanvasPlayer({
       };
 
       const localT = Math.max(0, t - scene.startSec);
-      const enter = easeOutCubic(Math.min(1, localT / 0.52));
-      const pop = easeOutBack(Math.min(1, localT / 0.58));
+      const enter = easeOutCubic(Math.min(1, localT / 0.5));
+      const pop = easeOutBack(Math.min(1, localT / 0.56));
       const timeLeft = Math.max(0, scene.durationSec - localT);
       const exitFade =
         sceneIdx < spec.scenes.length - 1
@@ -239,42 +266,33 @@ export function MotionCanvasPlayer({
       ctx.textAlign = "left";
 
       if (spec.templateId === "popup-quote") {
-        // ---- 模板 1：极简纸艺金句卡（12fps 轻柔定格 + 现代白卡阴影） ----
-        const stepFrame = Math.floor(t * 12);
-        const jitterX = Math.sin(stepFrame * 12.9898) * 0.9;
-        const jitterY = Math.cos(stepFrame * 78.233) * 0.9;
+        // ---- 模板 1：极简纸艺金句卡（离屏底图 + 轻量双层投影 + 60fps 丝滑悬浮） ----
+        ctx.drawImage(getDotGridBg(W, H), 0, 0);
 
-        ctx.fillStyle = "#F3F4F6";
-        ctx.fillRect(0, 0, W, H);
-
-        // 极淡雾灰点阵底衬
-        ctx.fillStyle = "rgba(17,17,17,0.08)";
-        for (let gx = 40; gx < W; gx += 44) {
-          for (let gy = 40; gy < H; gy += 44) {
-            ctx.beginPath();
-            ctx.arc(gx, gy, 1.3, 0, Math.PI * 2);
-            ctx.fill();
-          }
-        }
-
+        const floatY = Math.sin(t * 2.0) * 3.0;
         const cardW = W * 0.82;
         const cardH = H * 0.72;
-        const cardX = (W - cardW) / 2 + jitterX;
-        const cardY = (H - cardH) / 2 + (1 - pop) * 30 + jitterY;
+        const cardX = (W - cardW) / 2;
+        const cardY = (H - cardH) / 2 + (1 - pop) * 26 + floatY;
 
         ctx.save();
         ctx.globalAlpha = stageAlpha;
 
-        // 柔和弥散投影 + 纯白悬浮卡
-        ctx.shadowColor = "rgba(15, 23, 42, 0.14)";
-        ctx.shadowBlur = 44;
-        ctx.shadowOffsetY = 20;
+        // 零模糊成本的双层柔和投影（替代高开销 shadowBlur = 44）
+        ctx.fillStyle = "rgba(15, 23, 42, 0.045)";
+        drawRoundedRect(ctx, cardX - 6, cardY + 22, cardW + 12, cardH + 6, 36);
+        ctx.fill();
+
+        ctx.fillStyle = "rgba(15, 23, 42, 0.075)";
+        drawRoundedRect(ctx, cardX + 2, cardY + 12, cardW - 4, cardH, 32);
+        ctx.fill();
+
+        // 纯白大圆角悬浮卡主体
         ctx.fillStyle = "#FFFFFF";
         drawRoundedRect(ctx, cardX, cardY, cardW, cardH, 30);
         ctx.fill();
-        ctx.shadowColor = "transparent";
 
-        ctx.strokeStyle = "rgba(17,17,17,0.08)";
+        ctx.strokeStyle = "rgba(17,17,17,0.07)";
         ctx.lineWidth = 2;
         drawRoundedRect(ctx, cardX, cardY, cardW, cardH, 30);
         ctx.stroke();
@@ -298,7 +316,7 @@ export function MotionCanvasPlayer({
           ctx.stroke();
         }
 
-        // 顶部极简序号胶囊（自动反色）
+        // 顶部极简序号胶囊
         ctx.font = "700 18px ui-monospace, SFMono-Regular, monospace";
         const kickerText = scene.kicker || String(sceneIdx + 1).padStart(2, "0");
         const kickerW = Math.max(58, ctx.measureText(kickerText).width + 32);
@@ -355,14 +373,13 @@ export function MotionCanvasPlayer({
 
         ctx.restore();
       } else if (spec.templateId === "data-pulse") {
-        // ---- 模板 2：科技风数据增长卡片（Count-Up + 自适应字号与等分柱图） ----
+        // ---- 模板 2：科技风数据增长卡片 ----
         const grad = ctx.createLinearGradient(0, 0, W, H);
         grad.addColorStop(0, "#0B0E14");
         grad.addColorStop(1, "#131926");
         ctx.fillStyle = grad;
         ctx.fillRect(0, 0, W, H);
 
-        // 氛围光晕
         const rad = ctx.createRadialGradient(
           W * 0.78,
           H * 0.24,
@@ -386,7 +403,6 @@ export function MotionCanvasPlayer({
         ctx.save();
         ctx.globalAlpha = stageAlpha;
 
-        // 左列指标内容
         const leftX = 80;
         const leftW = W * 0.48;
         ctx.fillStyle = accent;
@@ -418,7 +434,6 @@ export function MotionCanvasPlayer({
             });
         }
 
-        // 右侧数据增长仪表与自适应柱状图
         const panelX = W * 0.59;
         const panelY = 104;
         const panelW = W * 0.34;
@@ -430,7 +445,6 @@ export function MotionCanvasPlayer({
         ctx.fill();
         ctx.stroke();
 
-        // Count-Up 动态数值 + 自动缩字号防溢出
         const animatedMetric = formatAnimatedMetric(
           scene.metricValue || "98%",
           easeOutCubic(Math.min(1, localT / 0.72))
@@ -448,7 +462,6 @@ export function MotionCanvasPlayer({
         ctx.fillStyle = accent;
         ctx.fillText(animatedMetric, panelX + 32, panelY + 106);
 
-        // 按实际幕数等分分布的柱状图（不再越界或只画 4 根）
         const barAreaX = panelX + 32;
         const barAreaW = panelW - 64;
         const barBaseY = panelY + panelH - 46;
@@ -468,7 +481,6 @@ export function MotionCanvasPlayer({
           drawRoundedRect(ctx, bx, barBaseY - curH, bw, curH, 10);
           ctx.fill();
 
-          // 底部序号下标
           ctx.fillStyle =
             i === sceneIdx ? "#F8FAFC" : "rgba(255,255,255,0.45)";
           ctx.font = "600 13px ui-monospace, SFMono-Regular, monospace";
@@ -483,7 +495,7 @@ export function MotionCanvasPlayer({
 
         ctx.restore();
       } else {
-        // ---- 模板 3：竖屏 9:16 口播高亮字幕（精准居中高亮框 + 自动反色） ----
+        // ---- 模板 3：竖屏 9:16 口播高亮字幕 ----
         ctx.fillStyle = "#0F1115";
         ctx.fillRect(0, 0, W, H);
 
@@ -506,7 +518,6 @@ export function MotionCanvasPlayer({
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
 
-        // 顶部标签
         const kickerText = scene.kicker || String(sceneIdx + 1).padStart(2, "0");
         ctx.font = "700 20px ui-monospace, SFMono-Regular, monospace";
         const kw = Math.max(96, ctx.measureText(kickerText).width + 44);
@@ -516,7 +527,6 @@ export function MotionCanvasPlayer({
         ctx.fillStyle = accentInk;
         ctx.fillText(kickerText, W / 2, 190);
 
-        // 居中弹性大字（textBaseline = middle 保证高亮框绝对居中）
         const scale = 0.9 + 0.1 * pop;
         ctx.save();
         ctx.translate(W / 2, H * 0.46);
@@ -539,7 +549,6 @@ export function MotionCanvasPlayer({
         });
         ctx.restore();
 
-        // 底部半透明字幕条（提升可读性）
         if (scene.subtitle?.trim()) {
           ctx.font = "600 30px 'PingFang SC', 'Microsoft YaHei', sans-serif";
           const subLines = wrapText(ctx, scene.subtitle, W - 140).slice(0, 3);
@@ -563,7 +572,7 @@ export function MotionCanvasPlayer({
       ctx.fillStyle = accent;
       ctx.fillRect(0, H - 6, W * Math.min(1, t / totalDur), 6);
 
-      // 免费档水印（SVIP/极速自动无水印）
+      // 免费档水印
       if (spec.watermark) {
         ctx.fillStyle = "rgba(17,17,17,0.68)";
         drawRoundedRect(ctx, W - 196, 20, 174, 30, 15);
@@ -577,39 +586,63 @@ export function MotionCanvasPlayer({
 
       ctx.restore();
     },
-    [spec, totalDur, locateSceneIndex, refImgVersion]
+    [spec, totalDur, locateSceneIndex, getDotGridBg, refImgVersion]
   );
 
-  // 实时绘制当前帧（并在播放时将当前分镜同步通知外部高亮）
+  // 外部显式点击某幕时跳转并暂停定格
   useEffect(() => {
-    drawFrame(currentTime);
-    const idx = locateSceneIndex(currentTime);
-    if (playing && idx !== lastSceneIdxRef.current) {
-      lastSceneIdxRef.current = idx;
-      onActiveSceneChange?.(idx);
+    if (!seekTarget) return;
+    const target = scenesRef.current[seekTarget.sceneIdx];
+    if (target) {
+      const nextT = target.startSec + Math.min(1.05, target.durationSec * 0.45);
+      timeRef.current = nextT;
+      lastSceneIdxRef.current = seekTarget.sceneIdx;
+      setPlaying(false);
+      setUiTime(nextT);
+      drawFrame(nextT);
     }
-  }, [currentTime, drawFrame, locateSceneIndex, playing, onActiveSceneChange]);
+  }, [seekTarget, drawFrame]);
 
-  // 播放循环
+  // 当 spec 内容修改或参考图加载完成时，立即在当前时间原地重绘（不触发跳帧）
+  useEffect(() => {
+    drawFrame(timeRef.current);
+  }, [drawFrame]);
+
+  // 60fps 零 React 重渲染直绘播放循环（滑块与秒数每 80ms 节流同步一次）
   useEffect(() => {
     if (!playing) return;
     let rafId = 0;
     let lastTs = performance.now();
+    let lastUiSync = lastTs;
 
     const tick = (now: number) => {
-      const dt = Math.min(0.1, (now - lastTs) / 1000);
+      const dt = Math.min(0.05, Math.max(0, (now - lastTs) / 1000));
       lastTs = now;
-      setCurrentTime((prev) => {
-        const next = prev + dt;
-        return next >= totalDur ? 0 : next;
-      });
+      let next = timeRef.current + dt;
+      if (next >= totalDur) next = 0;
+      timeRef.current = next;
+
+      drawFrame(next);
+
+      const idx = locateSceneIndex(next);
+      if (idx !== lastSceneIdxRef.current) {
+        lastSceneIdxRef.current = idx;
+        onSceneChangeRef.current?.(idx);
+      }
+
+      if (now - lastUiSync >= 80) {
+        lastUiSync = now;
+        setUiTime(next);
+      }
+
       rafId = requestAnimationFrame(tick);
     };
+
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [playing, totalDur]);
+  }, [playing, totalDur, drawFrame, locateSceneIndex]);
 
-  // 浏览器端录制导出 WebM（含实时百分比进度与兼容性兜底）
+  // 浏览器端录制导出 WebM
   async function handleExportWebM() {
     if (exporting) return;
     const canvas = canvasRef.current;
@@ -701,7 +734,9 @@ export function MotionCanvasPlayer({
         <button
           type="button"
           onClick={() => {
-            setCurrentTime(0);
+            timeRef.current = 0;
+            setUiTime(0);
+            drawFrame(0);
             setPlaying(true);
           }}
           aria-label="重播"
@@ -715,19 +750,23 @@ export function MotionCanvasPlayer({
           min={0}
           max={totalDur}
           step={0.05}
-          value={currentTime}
+          value={uiTime}
           onChange={(e) => {
             setPlaying(false);
             const nextT = Number(e.target.value);
-            setCurrentTime(nextT);
-            onActiveSceneChange?.(locateSceneIndex(nextT));
+            timeRef.current = nextT;
+            setUiTime(nextT);
+            drawFrame(nextT);
+            const idx = locateSceneIndex(nextT);
+            lastSceneIdxRef.current = idx;
+            onActiveSceneChange?.(idx);
           }}
           aria-label="时间轴"
           className="mc-slider flex-1"
         />
 
         <span className="tabular-nums font-mono text-[11px] text-[var(--mc-ink-muted)]">
-          {currentTime.toFixed(1)}s / {totalDur.toFixed(1)}s
+          {uiTime.toFixed(1)}s / {totalDur.toFixed(1)}s
         </span>
 
         <button
