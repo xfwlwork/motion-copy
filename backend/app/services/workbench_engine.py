@@ -1,0 +1,363 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+from datetime import datetime, timezone
+from typing import Any
+
+from sqlalchemy.orm import Session
+
+from ..database import SessionLocal
+from ..models import CreditLog, User, WorkbenchJob
+
+WORKBENCH_TEMPLATES: dict[str, dict[str, Any]] = {
+    "popup-quote": {
+        "id": "popup-quote",
+        "name": "定格纸艺金句卡",
+        "category": "场景叙事",
+        "aspectRatio": "16:9",
+        "width": 1280,
+        "height": 720,
+        "fps": 24,
+        "defaultAccent": "#C5F038",
+        "description": "手工立体书定格质感 + 纸纹微抖动 + 多幕翻转金句，适合观点口播插片与知识类视频。",
+        "sampleScript": "约束越多，作品越不平均。在内容泛滥的今天，不要只丢一句笼统的提示词；把世界观、时间跨度、画面风格和声音节奏一层层立起来，你的作品才能从平平无奇的纸面里真正脱颖而出。",
+    },
+    "data-pulse": {
+        "id": "data-pulse",
+        "name": "科技风数据增长卡片",
+        "category": "信息图解",
+        "aspectRatio": "16:9",
+        "width": 1280,
+        "height": 720,
+        "fps": 30,
+        "defaultAccent": "#38BDF8",
+        "description": "自动识别口播中的关键数字与核心结论，生成高质感动态进度条与指标卡片，适合复盘与产品发布。",
+        "sampleScript": "今年我们把动效制作耗时从 180 分钟压缩到了 3 分钟，效率提升 60 倍；团队周产出提升 420%，同时保持 98% 的品牌视觉一致性。",
+    },
+    "tiktok-kinetic": {
+        "id": "tiktok-kinetic",
+        "name": "竖屏口播高亮字幕",
+        "category": "文字排版",
+        "aspectRatio": "9:16",
+        "width": 720,
+        "height": 1280,
+        "fps": 30,
+        "defaultAccent": "#F59E0B",
+        "description": "适配抖音/小红书/视频号 9:16 竖屏节奏，大字动态入场 + 关键词高亮框，支持叠加参考图氛围底衬。",
+        "sampleScript": "做短视频最怕前 3 秒留不住人！与其花 2 小时在剪辑软件里手动 K 关键帧，不如直接选好标准动效模板，贴入口播文本一键出片，改字还能秒级生效。",
+    },
+}
+
+SPEED_TIER_CONFIG: dict[str, dict[str, Any]] = {
+    "fast": {
+        "id": "fast",
+        "label": "快速",
+        "credits": 5,
+        "priority": 3,
+        "requiresSvip": False,
+        "resolution": "720p",
+        "stepDelay": 0.9,
+        "badge": "标准通道",
+        "desc": "普通排队通道，免费用户每日轻松体验",
+    },
+    "svip": {
+        "id": "svip",
+        "label": "SVIP",
+        "credits": 10,
+        "priority": 2,
+        "requiresSvip": True,
+        "resolution": "1080p 无水印",
+        "stepDelay": 0.5,
+        "badge": "高优插队",
+        "desc": "SVIP 专享高优通道，支持 2 并发与去水印",
+    },
+    "turbo": {
+        "id": "turbo",
+        "label": "极速",
+        "credits": 20,
+        "priority": 1,
+        "requiresSvip": True,
+        "resolution": "1080p 极速快道",
+        "stepDelay": 0.25,
+        "badge": "最高优快道",
+        "desc": "SVIP 最高优先级独立快道，支持 3 并发极速出片",
+    },
+}
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def max_concurrency_for_user(membership_tier: str, speed_tier: str) -> int:
+    if membership_tier != "svip":
+        return 1
+    if speed_tier == "turbo":
+        return 3
+    return 2
+
+
+def adjust_user_credits(
+    db: Session,
+    user: User,
+    *,
+    delta: int,
+    reason: str,
+    job_id: int | None = None,
+    operator: str = "system",
+) -> CreditLog:
+    new_balance = max(0, int(user.credits or 0) + int(delta))
+    user.credits = new_balance
+    log = CreditLog(
+        user_id=user.id,
+        delta=int(delta),
+        balance_after=new_balance,
+        reason=reason,
+        job_id=job_id,
+        operator=operator,
+        created_at=_utcnow(),
+    )
+    db.add(log)
+    return log
+
+
+def build_scene_spec_from_script(
+    template_id: str,
+    script_text: str,
+    reference_image_url: str | None,
+    accent_color: str | None,
+    speed_tier: str,
+) -> dict[str, Any]:
+    """将口播文本/SRT 智能拆分为结构化可编辑分镜 JSON（SceneSpec）"""
+    tpl = WORKBENCH_TEMPLATES[template_id]
+    cleaned = re.sub(r"\d+\r?\n\d{2}:\d{2}:\d{2}[,.]\d{3}\s*-->\s*\d{2}:\d{2}:\d{2}[,.]\d{3}", "", script_text)
+    raw_sentences = [
+        s.strip()
+        for s in re.split(r"[。！？!?；;\n]+", cleaned)
+        if s.strip()
+    ]
+    if not raw_sentences:
+        raw_sentences = [script_text.strip() or "MotionCopy 在线动效预览"]
+
+    # 归一化为 3~5 幕高节奏镜头
+    chunks = raw_sentences[:5]
+    if len(chunks) == 1 and len(chunks[0]) > 24:
+        parts = [p.strip() for p in re.split(r"[，,、]+", chunks[0]) if p.strip()]
+        if len(parts) >= 2:
+            chunks = parts[:4]
+
+    scenes: list[dict[str, Any]] = []
+    sec_per_scene = 3.2 if template_id == "popup-quote" else 2.6
+    cursor = 0.0
+
+    for idx, text in enumerate(chunks):
+        num_match = re.search(r"(\d+(?:\.\d+)?)\s*(%|倍|分钟|秒|万|元|条|天|小时)?", text)
+        metric_val = (
+            f"{num_match.group(1)}{num_match.group(2) or ''}"
+            if num_match
+            else f"{min(98, 42 + idx * 18)}%"
+        )
+        metric_num = (
+            min(100, max(15, int(float(num_match.group(1))) % 101))
+            if num_match
+            else min(95, 48 + idx * 15)
+        )
+
+        # 提取适合作为大标题的精炼片段与完整副标题
+        if len(text) <= 16:
+            headline = text
+            subtitle = f"第 {idx + 1} 幕 · {tpl['name']}"
+        else:
+            split_p = re.split(r"[，,：:]+", text, maxsplit=1)
+            headline = split_p[0][:18]
+            subtitle = split_p[1].strip()[:44] if len(split_p) > 1 and split_p[1].strip() else text[14:54]
+
+        scenes.append(
+            {
+                "id": f"scene-{idx + 1}",
+                "index": idx + 1,
+                "startSec": round(cursor, 2),
+                "durationSec": sec_per_scene,
+                "kicker": f"PART 0{idx + 1}" if idx < 9 else f"PART {idx + 1}",
+                "headline": headline,
+                "subtitle": subtitle,
+                "highlight": metric_val if template_id == "data-pulse" else headline[:6],
+                "metricValue": metric_val,
+                "metricPercent": metric_num,
+            }
+        )
+        cursor += sec_per_scene
+
+    return {
+        "version": 1,
+        "templateId": template_id,
+        "templateName": tpl["name"],
+        "aspectRatio": tpl["aspectRatio"],
+        "width": tpl["width"],
+        "height": tpl["height"],
+        "fps": tpl["fps"],
+        "totalDurationSec": round(cursor, 2),
+        "accentColor": accent_color or tpl["defaultAccent"],
+        "watermark": speed_tier == "fast",
+        "referenceImageUrl": reference_image_url,
+        "globalTitle": chunks[0][:22],
+        "scenes": scenes,
+    }
+
+
+class WorkbenchEngine:
+    """带优先级队列（极速 P1 > SVIP P2 > 快速 P3）的异步在线动效生成引擎"""
+
+    def __init__(self) -> None:
+        self._queue: asyncio.PriorityQueue[tuple[int, int]] | None = None
+        self._workers: list[asyncio.Task] = []
+        self._stopping = False
+        self._worker_concurrency = 2
+
+    def start(self) -> None:
+        self._stopping = False
+        self._queue = asyncio.PriorityQueue()
+        # 将上次重启前处于 queued 的任务重新入队，processing 标失败并退分
+        self._recover_stale_jobs()
+        self._workers = [
+            asyncio.create_task(self._worker_loop(i))
+            for i in range(self._worker_concurrency)
+        ]
+
+    async def stop(self) -> None:
+        self._stopping = True
+        for w in self._workers:
+            w.cancel()
+        if self._workers:
+            await asyncio.gather(*self._workers, return_exceptions=True)
+        self._workers = []
+
+    def _recover_stale_jobs(self) -> None:
+        db = SessionLocal()
+        try:
+            stale = (
+                db.query(WorkbenchJob)
+                .filter(WorkbenchJob.status.in_(["queued", "processing"]))
+                .order_by(WorkbenchJob.priority.asc(), WorkbenchJob.id.asc())
+                .all()
+            )
+            for job in stale:
+                if job.status == "processing":
+                    self._fail_and_refund(db, job, "服务端重启导致制作中断，积分已自动全额退还。")
+                elif self._queue is not None:
+                    self._queue.put_nowait((job.priority, job.id))
+            if stale:
+                db.commit()
+        finally:
+            db.close()
+
+    def enqueue(self, job_id: int, priority: int) -> None:
+        if self._queue is None:
+            self._queue = asyncio.PriorityQueue()
+        self._queue.put_nowait((priority, job_id))
+        self._refresh_queue_positions()
+
+    def _refresh_queue_positions(self) -> None:
+        db = SessionLocal()
+        try:
+            queued = (
+                db.query(WorkbenchJob)
+                .filter(WorkbenchJob.status == "queued")
+                .order_by(WorkbenchJob.priority.asc(), WorkbenchJob.id.asc())
+                .all()
+            )
+            for pos, job in enumerate(queued, start=1):
+                job.queue_position = pos
+            db.commit()
+        finally:
+            db.close()
+
+    def _fail_and_refund(self, db: Session, job: WorkbenchJob, message: str) -> None:
+        job.status = "failed"
+        job.stage_label = "制作失败（积分已退还）"
+        job.error_message = message
+        job.finished_at = _utcnow()
+        job.queue_position = 0
+        if not job.credits_refunded and job.credits_cost > 0:
+            user = db.query(User).filter(User.id == job.user_id).first()
+            if user:
+                adjust_user_credits(
+                    db,
+                    user,
+                    delta=job.credits_cost,
+                    reason=f"工作台任务 #{job.id} 失败自动退还积分",
+                    job_id=job.id,
+                    operator="system",
+                )
+            job.credits_refunded = True
+
+    async def _worker_loop(self, _worker_idx: int) -> None:
+        assert self._queue is not None
+        while not self._stopping:
+            priority, job_id = await self._queue.get()
+            try:
+                await self._process_job(job_id)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                db = SessionLocal()
+                try:
+                    job = db.query(WorkbenchJob).filter(WorkbenchJob.id == job_id).first()
+                    if job and job.status != "completed":
+                        self._fail_and_refund(db, job, f"制作异常：{exc}")
+                        db.commit()
+                finally:
+                    db.close()
+            finally:
+                self._queue.task_done()
+                self._refresh_queue_positions()
+
+    async def _process_job(self, job_id: int) -> None:
+        db = SessionLocal()
+        try:
+            job = db.query(WorkbenchJob).filter(WorkbenchJob.id == job_id).first()
+            if not job or job.status != "queued":
+                return
+
+            tier_cfg = SPEED_TIER_CONFIG.get(job.speed_tier, SPEED_TIER_CONFIG["fast"])
+            delay = float(tier_cfg["stepDelay"])
+
+            job.status = "processing"
+            job.queue_position = 0
+            job.started_at = _utcnow()
+            job.stage_label = "正在分析口播文案与语义断句"
+            job.progress_percent = 20
+            db.commit()
+            await asyncio.sleep(delay)
+
+            job.stage_label = "正在匹配参考图色板与模板动效节奏"
+            job.progress_percent = 55
+            db.commit()
+            await asyncio.sleep(delay)
+
+            spec = build_scene_spec_from_script(
+                template_id=job.template_id,
+                script_text=job.script_text,
+                reference_image_url=job.reference_image_url,
+                accent_color=job.accent_color,
+                speed_tier=job.speed_tier,
+            )
+
+            job.stage_label = "正在组装可编辑时间轴与实时预览画布"
+            job.progress_percent = 85
+            db.commit()
+            await asyncio.sleep(delay * 0.8)
+
+            job.scene_spec_json = json.dumps(spec, ensure_ascii=False)
+            job.status = "completed"
+            job.stage_label = "制作成功 · 可在线观看并局部修改文字"
+            job.progress_percent = 100
+            job.finished_at = _utcnow()
+            db.commit()
+        finally:
+            db.close()
+
+
+workbench_engine = WorkbenchEngine()

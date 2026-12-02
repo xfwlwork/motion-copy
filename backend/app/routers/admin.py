@@ -20,6 +20,7 @@ from ..models import (
     User,
 )
 from ..schemas import (
+    AdminCreditAdjustRequest,
     AdminTemplateUpdate,
     AdminUserUpdate,
     CrawlJobDetailOut,
@@ -33,10 +34,12 @@ from ..schemas import (
     CrawlerScheduleCreate,
     CrawlerScheduleOut,
     CrawlerScheduleUpdate,
+    CreditLogOut,
     UserPublic,
 )
 from ..services.serializer import serialize_template
 from ..services.task_manager import TERMINAL_STATUSES, task_manager
+from ..services.workbench_engine import adjust_user_credits
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -261,10 +264,51 @@ def admin_update_user(
         target.role = payload.role
     if payload.is_active is not None:
         target.is_active = payload.is_active
+    if payload.membership_tier is not None:
+        target.membership_tier = payload.membership_tier
 
     db.commit()
     db.refresh(target)
     return serialize_user(target)
+
+
+@router.post("/users/{user_id}/credits")
+def admin_adjust_user_credits(
+    user_id: int,
+    payload: AdminCreditAdjustRequest,
+    operator: User = Depends(require_permissions("users:manage")),
+    db: Session = Depends(get_db),
+):
+    """管理员手动充值或扣减用户积分，写入可审计的 CreditLog"""
+    target = db.query(User).filter(User.id == user_id).first()
+    if not target:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="用户不存在")
+    if payload.delta == 0:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="积分变动值不能为 0")
+
+    log = adjust_user_credits(
+        db,
+        target,
+        delta=payload.delta,
+        reason=payload.reason.strip(),
+        operator=operator.username,
+    )
+    db.commit()
+    db.refresh(target)
+    db.refresh(log)
+    return {
+        "user": serialize_user(target),
+        "log": CreditLogOut(
+            id=log.id,
+            user_id=log.user_id,
+            delta=log.delta,
+            balance_after=log.balance_after,
+            reason=log.reason,
+            job_id=log.job_id,
+            operator=log.operator,
+            created_at=log.created_at,
+        ),
+    }
 
 
 # ============== 3. 采集规则管理 ============== #

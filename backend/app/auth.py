@@ -76,6 +76,8 @@ def serialize_user(user: User) -> UserPublic:
         username=user.username,
         email=user.email,
         role=user.role,  # type: ignore[arg-type]
+        membership_tier=getattr(user, "membership_tier", "free") or "free",  # type: ignore[arg-type]
+        credits=int(getattr(user, "credits", 0) or 0),
         permissions=get_permissions_for_role(user.role),
         is_active=user.is_active,
         theme_preset=user.theme_preset,

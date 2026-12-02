@@ -29,6 +29,8 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(256))
     role: Mapped[str] = mapped_column(String(24), default="user", index=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    membership_tier: Mapped[str] = mapped_column(String(24), default="free", index=True)  # free | svip
+    credits: Mapped[int] = mapped_column(Integer, default=50)
 
     # 个性化偏好（主题、强调色、默认 AI 工具）
     theme_preset: Mapped[str] = mapped_column(String(32), default="paper-lime")
@@ -222,6 +224,58 @@ class CrawlerSchedule(Base):
     )
     last_job_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class CreditLog(Base):
+    __tablename__ = "credit_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    delta: Mapped[int] = mapped_column(Integer)  # 正数=充值/赠送/退还，负数=生成消耗
+    balance_after: Mapped[int] = mapped_column(Integer)
+    reason: Mapped[str] = mapped_column(String(200))
+    job_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    operator: Mapped[str] = mapped_column(String(64), default="system")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class WorkbenchJob(Base):
+    __tablename__ = "workbench_jobs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    template_id: Mapped[str] = mapped_column(String(64), index=True)  # popup-quote | data-pulse | tiktok-kinetic
+    template_name: Mapped[str] = mapped_column(String(120))
+    speed_tier: Mapped[str] = mapped_column(String(24), default="fast")  # fast | svip | turbo
+    priority: Mapped[int] = mapped_column(Integer, default=3)  # 1=极速, 2=SVIP, 3=快速
+    credits_cost: Mapped[int] = mapped_column(Integer, default=5)
+    credits_refunded: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    script_text: Mapped[str] = mapped_column(Text)
+    reference_image_url: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    accent_color: Mapped[str | None] = mapped_column(String(24), nullable=True)
+
+    status: Mapped[str] = mapped_column(
+        String(24), default="queued", index=True
+    )  # queued | processing | completed | failed
+    stage_label: Mapped[str] = mapped_column(String(120), default="等待分配渲染通道")
+    progress_percent: Mapped[int] = mapped_column(Integer, default=0)
+    queue_position: Mapped[int] = mapped_column(Integer, default=0)
+
+    # 生成后的结构化可编辑分镜 JSON（在线播放与局部改字的数据源）
+    scene_spec_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
     )

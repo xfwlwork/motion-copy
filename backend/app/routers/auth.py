@@ -13,7 +13,7 @@ from ..auth import (
     verify_password,
 )
 from ..database import get_db
-from ..models import User
+from ..models import CreditLog, User
 from ..schemas import (
     AuthResponse,
     LoginRequest,
@@ -52,16 +52,30 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
     # 系统尚无任何管理员时，首个注册用户自动成为超级管理员；后续注册均为普通创作者
     has_admin = db.query(User).filter(User.role == "admin").first() is not None
     role = "user" if has_admin else "admin"
+    init_tier = "svip" if role == "admin" else "free"
+    init_credits = 500 if role == "admin" else 50
 
     user = User(
         username=username,
         email=email,
         password_hash=hash_password(payload.password),
         role=role,
+        membership_tier=init_tier,
+        credits=init_credits,
         is_active=True,
         last_login_at=datetime.now(timezone.utc),
     )
     db.add(user)
+    db.flush()
+    db.add(
+        CreditLog(
+            user_id=user.id,
+            delta=init_credits,
+            balance_after=init_credits,
+            reason="新账号注册初始赠送积分",
+            operator="system",
+        )
+    )
     db.commit()
     db.refresh(user)
 

@@ -6,6 +6,8 @@ from pydantic import BaseModel, Field
 
 
 RoleType = Literal["admin", "editor", "user"]
+MembershipTier = Literal["free", "svip"]
+SpeedTier = Literal["fast", "svip", "turbo"]
 ReviewStatus = Literal["pending", "published", "rejected"]
 
 
@@ -14,6 +16,8 @@ class UserPublic(BaseModel):
     username: str
     email: str
     role: RoleType
+    membership_tier: MembershipTier
+    credits: int
     permissions: list[str]
     is_active: bool
     theme_preset: str
@@ -49,6 +53,64 @@ class PreferencesUpdate(BaseModel):
 class AdminUserUpdate(BaseModel):
     role: RoleType | None = None
     is_active: bool | None = None
+    membership_tier: MembershipTier | None = None
+
+
+class AdminCreditAdjustRequest(BaseModel):
+    delta: int = Field(ge=-10000, le=10000)
+    reason: str = Field(min_length=1, max_length=160)
+
+
+class CreditLogOut(BaseModel):
+    id: int
+    user_id: int
+    delta: int
+    balance_after: int
+    reason: str
+    job_id: int | None
+    operator: str
+    created_at: datetime
+
+
+class WorkbenchUploadRequest(BaseModel):
+    filename: str = Field(min_length=1, max_length=180)
+    data_url: str = Field(min_length=20)
+
+
+class WorkbenchJobCreate(BaseModel):
+    template_id: Literal["popup-quote", "data-pulse", "tiktok-kinetic"]
+    speed_tier: SpeedTier = "fast"
+    script_text: str = Field(min_length=2, max_length=4000)
+    reference_image_url: str | None = None
+    accent_color: str | None = None
+
+
+class WorkbenchSpecPatch(BaseModel):
+    scene_spec: dict[str, Any]
+
+
+class WorkbenchJobOut(BaseModel):
+    id: int
+    user_id: int
+    template_id: str
+    template_name: str
+    speed_tier: SpeedTier
+    priority: int
+    credits_cost: int
+    credits_refunded: bool
+    script_text: str
+    reference_image_url: str | None
+    accent_color: str | None
+    status: str
+    stage_label: str
+    progress_percent: int
+    queue_position: int
+    scene_spec: dict[str, Any] | None = None
+    error_message: str | None = None
+    created_at: datetime
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    updated_at: datetime
 
 
 class AdminTemplateUpdate(BaseModel):

@@ -14,36 +14,50 @@ from .auth import hash_password
 from .config import settings
 from .database import Base, SessionLocal, engine
 from .models import CrawlerRule, CrawlerSchedule, Template, User
-from .routers import admin, auth, templates
+from .routers import admin, auth, templates, workbench
 from .services.serializer import apply_dict_to_template
 from .services.task_manager import task_manager
+from .services.workbench_engine import workbench_engine
 
 
 def _ensure_sqlite_migrations() -> None:
-    """无损为既有 SQLite 的 crawl_jobs 表补齐 V1.1 进度追踪列"""
+    """无损为既有 SQLite 表补齐 V1.1 / V1.2 新增列"""
     if not settings.DATABASE_URL.startswith("sqlite"):
         return
-    required_cols = [
-        ("current_stage", "VARCHAR(32) NOT NULL DEFAULT 'done'"),
-        ("current_target", "VARCHAR(300)"),
-        ("processed_count", "INTEGER NOT NULL DEFAULT 0"),
-        ("skipped_count", "INTEGER NOT NULL DEFAULT 0"),
-        ("progress_percent", "INTEGER NOT NULL DEFAULT 100"),
-        ("auto_publish", "BOOLEAN NOT NULL DEFAULT 0"),
-        ("skip_existing", "BOOLEAN NOT NULL DEFAULT 1"),
-        ("max_limit", "INTEGER NOT NULL DEFAULT 18"),
-        ("schedule_id", "INTEGER"),
-    ]
+    migrations = {
+        "crawl_jobs": [
+            ("current_stage", "VARCHAR(32) NOT NULL DEFAULT 'done'"),
+            ("current_target", "VARCHAR(300)"),
+            ("processed_count", "INTEGER NOT NULL DEFAULT 0"),
+            ("skipped_count", "INTEGER NOT NULL DEFAULT 0"),
+            ("progress_percent", "INTEGER NOT NULL DEFAULT 100"),
+            ("auto_publish", "BOOLEAN NOT NULL DEFAULT 0"),
+            ("skip_existing", "BOOLEAN NOT NULL DEFAULT 1"),
+            ("max_limit", "INTEGER NOT NULL DEFAULT 18"),
+            ("schedule_id", "INTEGER"),
+        ],
+        "users": [
+            ("membership_tier", "VARCHAR(24) NOT NULL DEFAULT 'free'"),
+            ("credits", "INTEGER NOT NULL DEFAULT 50"),
+        ],
+    }
     with engine.begin() as conn:
-        rows = conn.execute(text("PRAGMA table_info(crawl_jobs)")).fetchall()
-        existing = {row[1] for row in rows}
-        if not existing:
-            return
-        for col_name, col_ddl in required_cols:
-            if col_name not in existing:
-                conn.execute(
-                    text(f"ALTER TABLE crawl_jobs ADD COLUMN {col_name} {col_ddl}")
-                )
+        for table_name, cols in migrations.items():
+            rows = conn.execute(text(f"PRAGMA table_info({table_name})")).fetchall()
+            existing = {row[1] for row in rows}
+            if not existing:
+                continue
+            for col_name, col_ddl in cols:
+                if col_name not in existing:
+                    conn.execute(
+                        text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_ddl}")
+                    )
+        # 已有管理员账号若还是默认 free/50，平滑赋予 svip 与 500 积分方便测试全档位
+        conn.execute(
+            text(
+                "UPDATE users SET membership_tier = 'svip', credits = CASE WHEN credits < 500 THEN 500 ELSE credits END WHERE role = 'admin' AND membership_tier = 'free'"
+            )
+        )
 
 
 def _seed_initial_data(db: Session) -> None:
@@ -151,16 +165,18 @@ async def lifespan(_app: FastAPI):
     finally:
         db.close()
     task_manager.start_scheduler()
+    workbench_engine.start()
     try:
         yield
     finally:
+        await workbench_engine.stop()
         await task_manager.stop_scheduler()
 
 
 app = FastAPI(
     title="MotionCopy API",
-    version="1.1.0",
-    description="MotionCopy Python FastAPI 后端：开源 Vibe Motion 模板库、RBAC 权限认证与异步/定时采集审核管理。",
+    version="1.2.0",
+    description="MotionCopy Python FastAPI 后端：开源 Vibe Motion 模板库、RBAC 权限、异步采集与工作台在线生成（含积分与会员拦截）。",
     lifespan=lifespan,
 )
 
@@ -175,9 +191,10 @@ app.add_middleware(
 
 @app.get("/api/v1/health")
 def health_check():
-    return {"status": "ok", "service": "motioncopy-fastapi", "version": "1.1.0"}
+    return {"status": "ok", "service": "motioncopy-fastapi", "version": "1.2.0"}
 
 
 app.include_router(auth.router, prefix="/api/v1")
 app.include_router(templates.router, prefix="/api/v1")
+app.include_router(workbench.router, prefix="/api/v1")
 app.include_router(admin.router, prefix="/api/v1")
