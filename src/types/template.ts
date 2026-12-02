@@ -182,17 +182,79 @@ export interface CrawlerRuleRecord {
   created_at: string;
 }
 
+export interface CrawlJobLogRecord {
+  id: number;
+  job_id: number;
+  level: "INFO" | "SUCCESS" | "WARN" | "ERROR" | string;
+  stage: string;
+  target: string | null;
+  message: string;
+  created_at: string;
+}
+
+export interface CrawlJobItemRecord {
+  id: number;
+  job_id: number;
+  repo_full_name: string;
+  template_slug: string | null;
+  template_title: string | null;
+  framework: string | null;
+  outcome: "created" | "updated" | "skipped" | "failed" | string;
+  review_status: string | null;
+  media_status: string | null;
+  duration_ms: number;
+  message: string;
+  created_at: string;
+}
+
 export interface CrawlJobRecord {
   id: number;
-  trigger_type: "single" | "batch";
+  trigger_type: "single" | "batch" | "scheduled" | string;
   target: string;
-  status: "running" | "success" | "failed";
+  status:
+    | "queued"
+    | "running"
+    | "success"
+    | "partial"
+    | "failed"
+    | "cancelled"
+    | "interrupted"
+    | string;
+  current_stage: string;
+  current_target: string | null;
   total_found: number;
+  processed_count: number;
   created_count: number;
   updated_count: number;
+  skipped_count: number;
   failed_count: number;
+  progress_percent: number;
+  auto_publish: boolean;
+  skip_existing: boolean;
+  max_limit: number;
+  schedule_id: number | null;
   log_text: string;
   triggered_by: string;
   started_at: string;
   finished_at: string | null;
+}
+
+export interface CrawlJobDetailRecord extends CrawlJobRecord {
+  logs: CrawlJobLogRecord[];
+  items: CrawlJobItemRecord[];
+}
+
+export interface CrawlerScheduleRecord {
+  id: number;
+  name: string;
+  enabled: boolean;
+  interval_minutes: number;
+  max_limit: number;
+  auto_publish: boolean;
+  skip_existing: boolean;
+  next_run_at: string | null;
+  last_run_at: string | null;
+  last_job_id: number | null;
+  created_at: string;
+  updated_at: string;
 }
