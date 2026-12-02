@@ -11,6 +11,7 @@ import {
   Compass,
   Crown,
   FileCheck2,
+  Film,
   Home,
   LogIn,
   LogOut,
@@ -43,6 +44,12 @@ const ADMIN_NAV = [
     label: "审核",
     icon: FileCheck2,
     permission: "templates:review",
+  },
+  {
+    href: "/admin/works",
+    label: "作品",
+    icon: Film,
+    permission: "works:manage",
   },
   {
     href: "/admin/users",

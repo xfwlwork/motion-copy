@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Bot, FileCheck2, Lock, Shield, Users } from "lucide-react";
+import { Bot, FileCheck2, Film, Lock, Shield, Users } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 
 const SUB_TABS = [
@@ -11,6 +11,12 @@ const SUB_TABS = [
     label: "审核",
     icon: FileCheck2,
     perm: "templates:review",
+  },
+  {
+    href: "/admin/works",
+    label: "作品",
+    icon: Film,
+    perm: "works:manage",
   },
   {
     href: "/admin/users",

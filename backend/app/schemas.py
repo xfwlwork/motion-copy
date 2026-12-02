@@ -260,3 +260,12 @@ class CrawlerScheduleOut(BaseModel):
     last_job_id: int | None
     created_at: datetime
     updated_at: datetime
+
+
+class AdminWorkUpdate(BaseModel):
+    moderation_status: Literal["normal", "featured", "hidden"] | None = None
+    admin_note: str | None = Field(default=None, max_length=300)
+
+
+class AdminWorkRefundRequest(BaseModel):
+    reason: str = Field(default="管理员后台作品退积分", min_length=1, max_length=200)

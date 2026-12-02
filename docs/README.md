@@ -13,4 +13,5 @@
 | **V1.1** | 已完成 | 异步非阻塞采集队列、实时进度看板（SSE + 轮询兜底）、结构化过程日志与结果明细表、后台可视化定时采集调度与翻页去重扩量 | [v1.1-async-crawler-and-scheduler.md](./v1.1-async-crawler-and-scheduler.md) (`20fa9fc` ~ `904c91d`) |
 | **V1.2** | 已完成 | 新增《工作台》在线异步小动效生成空间（选模板/导口播与参考图/快速·SVIP·极速三档优先级队列/在线观看与局部改字/WebM 导出）、积分账本管理与会员拦截风控 | [v1.2-workbench-credits-and-membership.md](./v1.2-workbench-credits-and-membership.md) (`ea8cf45` ~ `3c82c1c`) |
 | **V1.3** | 已完成 | 全站极简 Bento 标本视觉重构：浅雾灰画布 + 纯白大圆角悬浮卡 + 黑底序号胶囊 + 迷你实时动效舞台 + 零冗余文案 | [v1.3-minimal-bento-ui-redesign.md](./v1.3-minimal-bento-ui-redesign.md) (`3f37c0c`) |
-| **V1.4** | 已完成 | 后台三大管理模块服务端分页查询表格（内容审核 / 用户 / 采集任务与规则）+ 在线动效模板 8 项深度缺陷修复与渲染升级 | [v1.4-admin-pagination-and-motion-fix.md](./v1.4-admin-pagination-and-motion-fix.md) |
+| **V1.4** | 已完成 | 后台三大管理模块服务端分页查询表格（内容审核 / 用户 / 采集任务与规则）+ 在线动效模板 8 项深度缺陷修复与渲染升级 | [v1.4-admin-pagination-and-motion-fix.md](./v1.4-admin-pagination-and-motion-fix.md) (`db95c4a` ~ `7a5ac61`) |
+| **V1.5** | 已完成 | 后台新增「用户作品管理（`/admin/works`）」：多维筛选分页表格、60fps 在线 Canvas 预览、精选/屏蔽管控与防重退积分 | [v1.5-admin-user-works.md](./v1.5-admin-user-works.md) |

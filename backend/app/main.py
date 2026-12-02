@@ -40,6 +40,10 @@ def _ensure_sqlite_migrations() -> None:
             ("membership_tier", "VARCHAR(24) NOT NULL DEFAULT 'free'"),
             ("credits", "INTEGER NOT NULL DEFAULT 50"),
         ],
+        "workbench_jobs": [
+            ("moderation_status", "VARCHAR(24) NOT NULL DEFAULT 'normal'"),
+            ("admin_note", "TEXT"),
+        ],
     }
     with engine.begin() as conn:
         for table_name, cols in migrations.items():

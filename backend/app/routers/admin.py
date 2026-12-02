@@ -20,11 +20,14 @@ from ..models import (
     CrawlerSchedule,
     Template,
     User,
+    WorkbenchJob,
 )
 from ..schemas import (
     AdminCreditAdjustRequest,
     AdminTemplateUpdate,
     AdminUserUpdate,
+    AdminWorkRefundRequest,
+    AdminWorkUpdate,
     CrawlJobDetailOut,
     CrawlJobItemOut,
     CrawlJobLogOut,
@@ -728,3 +731,198 @@ async def admin_trigger_schedule_now(
         sched.next_run_at = now + timedelta(minutes=sched.interval_minutes)
     db.commit()
     return _serialize_job(job)
+
+
+# ============== 6. 用户作品管理（工作台成片） ============== #
+
+
+def _serialize_admin_work(job: WorkbenchJob, author: User | None) -> dict:
+    spec = None
+    if job.scene_spec_json:
+        try:
+            spec = json.loads(job.scene_spec_json)
+        except Exception:
+            spec = None
+    return {
+        "id": job.id,
+        "user_id": job.user_id,
+        "author_username": author.username if author else f"user#{job.user_id}",
+        "author_email": author.email if author else "",
+        "author_tier": (getattr(author, "membership_tier", "free") or "free")
+        if author
+        else "free",
+        "template_id": job.template_id,
+        "template_name": job.template_name,
+        "speed_tier": job.speed_tier,
+        "credits_cost": job.credits_cost,
+        "credits_refunded": job.credits_refunded,
+        "script_text": job.script_text,
+        "reference_image_url": job.reference_image_url,
+        "accent_color": job.accent_color,
+        "status": job.status,
+        "stage_label": job.stage_label,
+        "progress_percent": job.progress_percent,
+        "moderation_status": getattr(job, "moderation_status", "normal") or "normal",
+        "admin_note": getattr(job, "admin_note", None),
+        "scene_spec": spec,
+        "error_message": job.error_message,
+        "created_at": job.created_at,
+        "finished_at": job.finished_at,
+        "updated_at": job.updated_at,
+    }
+
+
+@router.get("/works")
+def admin_list_works(
+    job_status: str = Query(default="all", alias="status"),
+    moderation_status: str = Query(default="all"),
+    template_id: str = Query(default="all"),
+    speed_tier: str = Query(default="all"),
+    q: str = Query(default=""),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=10, ge=1, le=100),
+    _operator: User = Depends(require_permissions("works:manage")),
+    db: Session = Depends(get_db),
+):
+    query = db.query(WorkbenchJob, User).outerjoin(User, WorkbenchJob.user_id == User.id)
+
+    if job_status and job_status != "all":
+        if job_status == "working":
+            query = query.filter(WorkbenchJob.status.in_(["queued", "processing"]))
+        else:
+            query = query.filter(WorkbenchJob.status == job_status)
+
+    if moderation_status and moderation_status != "all":
+        query = query.filter(WorkbenchJob.moderation_status == moderation_status)
+
+    if template_id and template_id != "all":
+        query = query.filter(WorkbenchJob.template_id == template_id)
+
+    if speed_tier and speed_tier != "all":
+        query = query.filter(WorkbenchJob.speed_tier == speed_tier)
+
+    q_clean = q.strip()
+    if q_clean:
+        like_pat = f"%{q_clean}%"
+        conds = [
+            WorkbenchJob.script_text.ilike(like_pat),
+            WorkbenchJob.template_name.ilike(like_pat),
+            User.username.ilike(like_pat),
+            User.email.ilike(like_pat),
+        ]
+        clean_id = q_clean.lstrip("#")
+        if clean_id.isdigit():
+            conds.append(WorkbenchJob.id == int(clean_id))
+        query = query.filter(or_(*conds))
+
+    ordered = query.order_by(WorkbenchJob.created_at.desc(), WorkbenchJob.id.desc())
+    rows, total, safe_page, safe_size, total_pages = _paginate_query(
+        ordered, page, page_size
+    )
+
+    counts = {
+        "all": db.query(WorkbenchJob).count(),
+        "completed": db.query(WorkbenchJob)
+        .filter(WorkbenchJob.status == "completed")
+        .count(),
+        "working": db.query(WorkbenchJob)
+        .filter(WorkbenchJob.status.in_(["queued", "processing"]))
+        .count(),
+        "failed": db.query(WorkbenchJob)
+        .filter(WorkbenchJob.status == "failed")
+        .count(),
+        "featured": db.query(WorkbenchJob)
+        .filter(WorkbenchJob.moderation_status == "featured")
+        .count(),
+        "hidden": db.query(WorkbenchJob)
+        .filter(WorkbenchJob.moderation_status == "hidden")
+        .count(),
+    }
+
+    return {
+        "counts": counts,
+        "total": total,
+        "page": safe_page,
+        "page_size": safe_size,
+        "total_pages": total_pages,
+        "items": [_serialize_admin_work(job, author) for job, author in rows],
+    }
+
+
+@router.patch("/works/{job_id}")
+def admin_update_work(
+    job_id: int,
+    payload: AdminWorkUpdate,
+    _operator: User = Depends(require_permissions("works:manage")),
+    db: Session = Depends(get_db),
+):
+    job = db.query(WorkbenchJob).filter(WorkbenchJob.id == job_id).first()
+    if not job:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="作品不存在")
+
+    if payload.moderation_status is not None:
+        job.moderation_status = payload.moderation_status
+    if payload.admin_note is not None:
+        job.admin_note = payload.admin_note.strip() or None
+
+    db.commit()
+    db.refresh(job)
+    author = db.query(User).filter(User.id == job.user_id).first()
+    return _serialize_admin_work(job, author)
+
+
+@router.post("/works/{job_id}/refund")
+def admin_refund_work(
+    job_id: int,
+    payload: AdminWorkRefundRequest,
+    operator: User = Depends(require_permissions("works:manage")),
+    db: Session = Depends(get_db),
+):
+    """管理员对未退分的作品一键退还积分（防重复退分，写入审计日志）"""
+    job = db.query(WorkbenchJob).filter(WorkbenchJob.id == job_id).first()
+    if not job:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="作品不存在")
+    if job.credits_refunded:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="该作品积分已退还，请勿重复操作"
+        )
+    if job.credits_cost <= 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="该作品未消耗积分"
+        )
+
+    author = db.query(User).filter(User.id == job.user_id).first()
+    if not author:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="作品所属用户不存在")
+
+    log = adjust_user_credits(
+        db,
+        author,
+        delta=job.credits_cost,
+        reason=f"{payload.reason.strip()}（作品 #{job.id}）",
+        job_id=job.id,
+        operator=operator.username,
+    )
+    job.credits_refunded = True
+    db.commit()
+    db.refresh(job)
+    db.refresh(author)
+    db.refresh(log)
+    return {
+        "work": _serialize_admin_work(job, author),
+        "refunded": job.credits_cost,
+        "author_credits": author.credits,
+    }
+
+
+@router.delete("/works/{job_id}")
+def admin_delete_work(
+    job_id: int,
+    _operator: User = Depends(require_permissions("works:manage")),
+    db: Session = Depends(get_db),
+):
+    deleted = db.query(WorkbenchJob).filter(WorkbenchJob.id == job_id).delete()
+    if not deleted:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="作品不存在")
+    db.commit()
+    return {"ok": True, "id": job_id}

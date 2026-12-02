@@ -20,12 +20,14 @@ ROLE_PERMISSIONS: dict[str, list[str]] = {
     "admin": [
         "templates:review",
         "templates:edit",
+        "works:manage",
         "users:manage",
         "crawler:manage",
     ],
     "editor": [
         "templates:review",
         "templates:edit",
+        "works:manage",
         "crawler:manage",
     ],
     "user": [],

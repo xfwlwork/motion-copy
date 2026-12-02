@@ -350,3 +350,31 @@ export interface WorkbenchJobRecord {
   finished_at: string | null;
   updated_at: string;
 }
+
+export type WorkModerationStatus = "normal" | "featured" | "hidden";
+
+export interface AdminWorkRecord {
+  id: number;
+  user_id: number;
+  author_username: string;
+  author_email: string;
+  author_tier: MembershipTier;
+  template_id: "popup-quote" | "data-pulse" | "tiktok-kinetic";
+  template_name: string;
+  speed_tier: SpeedTier;
+  credits_cost: number;
+  credits_refunded: boolean;
+  script_text: string;
+  reference_image_url: string | null;
+  accent_color: string | null;
+  status: "queued" | "processing" | "completed" | "failed" | string;
+  stage_label: string;
+  progress_percent: number;
+  moderation_status: WorkModerationStatus;
+  admin_note: string | null;
+  scene_spec: WorkbenchSceneSpec | null;
+  error_message: string | null;
+  created_at: string;
+  finished_at: string | null;
+  updated_at: string;
+}

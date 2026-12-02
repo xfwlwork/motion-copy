@@ -273,6 +273,12 @@ class WorkbenchJob(Base):
     scene_spec_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
 
+    # 后台内容管控：normal | featured | hidden
+    moderation_status: Mapped[str] = mapped_column(
+        String(24), default="normal", index=True
+    )
+    admin_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
