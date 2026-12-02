@@ -1,8 +1,43 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Download, Loader2, Pause, Play, RotateCcw } from "lucide-react";
+import {
+  ChevronDown,
+  Download,
+  FileCode,
+  FileText,
+  Film,
+  Image as ImageIcon,
+  Loader2,
+  Pause,
+  Play,
+  RotateCcw,
+  Sparkles,
+  X,
+} from "lucide-react";
 import type { WorkbenchScene, WorkbenchSceneSpec } from "@/types/template";
+import {
+  buildSrtFromSpec,
+  encodeGif89a,
+  pickSupportedVideoMime,
+  quantizeRgbaToPalette,
+  triggerBlobDownload,
+  type ExportFormat,
+} from "@/lib/export-encoders";
+
+const EXPORT_OPTIONS: Array<{
+  id: ExportFormat;
+  label: string;
+  tag: string;
+  icon: typeof Film;
+}> = [
+  { id: "mp4", label: "MP4", tag: "通用视频", icon: Film },
+  { id: "webm", label: "WebM", tag: "高清视频", icon: Film },
+  { id: "gif", label: "GIF", tag: "循环动图", icon: Sparkles },
+  { id: "png", label: "PNG", tag: "当前帧封面", icon: ImageIcon },
+  { id: "srt", label: "SRT", tag: "时间轴字幕", icon: FileText },
+  { id: "json", label: "JSON", tag: "分镜工程", icon: FileCode },
+];
 
 interface MotionCanvasPlayerProps {
   spec: WorkbenchSceneSpec;
@@ -152,9 +187,31 @@ export function MotionCanvasPlayer({
   const [playing, setPlaying] = useState(true);
   const [uiTime, setUiTime] = useState(0);
   const [refImgVersion, setRefImgVersion] = useState(0);
-  const [exporting, setExporting] = useState(false);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [exportingFormat, setExportingFormat] = useState<ExportFormat | null>(
+    null
+  );
   const [exportProgress, setExportProgress] = useState(0);
-  const [exportNotice, setExportNotice] = useState<string | null>(null);
+  const [exportStatus, setExportStatus] = useState<{
+    kind: "ok" | "error";
+    text: string;
+  } | null>(null);
+  const cancelExportRef = useRef(false);
+  const exportMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!exportMenuOpen) return;
+    function onDocClick(e: MouseEvent) {
+      if (
+        exportMenuRef.current &&
+        !exportMenuRef.current.contains(e.target as Node)
+      ) {
+        setExportMenuOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", onDocClick);
+    return () => document.removeEventListener("mousedown", onDocClick);
+  }, [exportMenuOpen]);
 
   const totalDur = Math.max(1, spec.totalDurationSec || 6);
 
@@ -642,26 +699,141 @@ export function MotionCanvasPlayer({
     return () => cancelAnimationFrame(rafId);
   }, [playing, totalDur, drawFrame, locateSceneIndex]);
 
-  // 浏览器端录制导出 WebM
-  async function handleExportWebM() {
-    if (exporting) return;
+  const showExportStatus = useCallback((kind: "ok" | "error", text: string) => {
+    setExportStatus({ kind, text });
+    setTimeout(() => {
+      setExportStatus((cur) => (cur?.text === text ? null : cur));
+    }, 3200);
+  }, []);
+
+  // 多格式统一导出：MP4 / WebM / GIF / PNG / SRT / JSON
+  async function handleExport(format: ExportFormat) {
+    if (exportingFormat) return;
+    setExportMenuOpen(false);
+    setExportStatus(null);
+
     const canvas = canvasRef.current;
-    if (!canvas || typeof MediaRecorder === "undefined") {
-      setExportNotice("当前浏览器不支持 MediaRecorder 导出，请使用 Chrome / Edge");
+    const baseName = `${spec.templateId}-${Date.now()}`;
+
+    // 1. 瞬时格式：PNG 当前帧 / SRT 字幕 / JSON 分镜
+    if (format === "png") {
+      if (!canvas) return;
+      drawFrame(timeRef.current);
+      canvas.toBlob((blob) => {
+        if (!blob) {
+          showExportStatus("error", "PNG 导出失败");
+          return;
+        }
+        triggerBlobDownload(blob, `${baseName}.png`);
+        showExportStatus("ok", "已导出 PNG 当前帧");
+      }, "image/png");
       return;
     }
-    setExportNotice(null);
-    setExporting(true);
+
+    if (format === "srt") {
+      const srt = buildSrtFromSpec(spec);
+      const blob = new Blob([`\uFEFF${srt}`], {
+        type: "text/plain;charset=utf-8",
+      });
+      triggerBlobDownload(blob, `${baseName}.srt`);
+      showExportStatus("ok", "已导出 SRT 字幕");
+      return;
+    }
+
+    if (format === "json") {
+      const blob = new Blob([JSON.stringify(spec, null, 2)], {
+        type: "application/json;charset=utf-8",
+      });
+      triggerBlobDownload(blob, `${baseName}.json`);
+      showExportStatus("ok", "已导出 JSON 分镜");
+      return;
+    }
+
+    // 2. GIF 动图（纯前端 GIF89a + LZW，最长边 <= 480px，10fps）
+    if (format === "gif") {
+      if (!canvas) return;
+      cancelExportRef.current = false;
+      setExportingFormat("gif");
+      setExportProgress(0);
+      setPlaying(false);
+      const savedTime = timeRef.current;
+      try {
+        const scale = Math.min(1, 480 / Math.max(spec.width, spec.height));
+        const gw = Math.max(16, Math.round(spec.width * scale));
+        const gh = Math.max(16, Math.round(spec.height * scale));
+        const off = document.createElement("canvas");
+        off.width = gw;
+        off.height = gh;
+        const octx = off.getContext("2d", { willReadFrequently: true });
+        if (!octx) throw new Error("Canvas 上下文不可用");
+
+        const fps = 10;
+        const totalFrames = Math.max(2, Math.ceil(totalDur * fps));
+        const quantizedFrames: Uint8Array[] = [];
+
+        for (let f = 0; f < totalFrames; f++) {
+          if (cancelExportRef.current) {
+            showExportStatus("ok", "已取消导出");
+            return;
+          }
+          drawFrame(Math.min(totalDur - 0.01, f / fps));
+          octx.drawImage(canvas, 0, 0, gw, gh);
+          const imgData = octx.getImageData(0, 0, gw, gh).data;
+          quantizedFrames.push(quantizeRgbaToPalette(imgData));
+          setExportProgress(Math.round(((f + 1) / totalFrames) * 85));
+          // 让出主线程以实时刷新进度并响应取消按钮
+          await new Promise((r) => setTimeout(r, 0));
+        }
+
+        if (cancelExportRef.current) {
+          showExportStatus("ok", "已取消导出");
+          return;
+        }
+
+        const gifBytes = encodeGif89a(gw, gh, quantizedFrames, Math.round(100 / fps));
+        setExportProgress(100);
+        const blob = new Blob([gifBytes.buffer as ArrayBuffer], {
+          type: "image/gif",
+        });
+        triggerBlobDownload(blob, `${baseName}.gif`);
+        showExportStatus("ok", `已导出 GIF（${gw}×${gh}）`);
+      } catch {
+        showExportStatus("error", "GIF 编码失败，请重试");
+      } finally {
+        timeRef.current = savedTime;
+        drawFrame(savedTime);
+        setExportingFormat(null);
+        setExportProgress(0);
+        setPlaying(true);
+      }
+      return;
+    }
+
+    // 3. MP4 / WebM 视频（浏览器原生 MediaRecorder 30fps）
+    if (!canvas || typeof MediaRecorder === "undefined") {
+      showExportStatus("error", "当前浏览器不支持视频录制，请使用 Chrome / Edge");
+      return;
+    }
+    const mimeType = pickSupportedVideoMime(format);
+    if (!mimeType) {
+      showExportStatus(
+        "error",
+        format === "mp4"
+          ? "当前浏览器暂不支持原生 MP4 录制，请改选 WebM 或 GIF"
+          : "当前浏览器不支持 WebM 录制"
+      );
+      return;
+    }
+
+    cancelExportRef.current = false;
+    setExportingFormat(format);
     setExportProgress(0);
     setPlaying(false);
+    const savedTime = timeRef.current;
+
     try {
       const fps = 30;
       const stream = canvas.captureStream(fps);
-      const mimeType = MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
-        ? "video/webm;codecs=vp9"
-        : MediaRecorder.isTypeSupported("video/webm;codecs=vp8")
-          ? "video/webm;codecs=vp8"
-          : "video/webm";
       const recorder = new MediaRecorder(stream, {
         mimeType,
         videoBitsPerSecond: 5_000_000,
@@ -678,24 +850,28 @@ export function MotionCanvasPlayer({
       recorder.start();
       const totalFrames = Math.max(1, Math.ceil(totalDur * fps));
       for (let f = 0; f <= totalFrames; f++) {
+        if (cancelExportRef.current) {
+          recorder.stop();
+          await donePromise;
+          showExportStatus("ok", "已取消导出");
+          return;
+        }
         drawFrame(Math.min(totalDur, f / fps));
-        if (f % 5 === 0 || f === totalFrames) {
+        if (f % 4 === 0 || f === totalFrames) {
           setExportProgress(Math.round((f / totalFrames) * 100));
         }
         await new Promise((r) => setTimeout(r, 1000 / fps));
       }
       recorder.stop();
       const blob = await donePromise;
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `${spec.templateId}-${Date.now()}.webm`;
-      a.click();
-      URL.revokeObjectURL(url);
+      triggerBlobDownload(blob, `${baseName}.${format}`);
+      showExportStatus("ok", `已导出 ${format.toUpperCase()} 视频`);
     } catch {
-      setExportNotice("视频录制失败，请重试");
+      showExportStatus("error", `${format.toUpperCase()} 录制失败，请改选 WebM`);
     } finally {
-      setExporting(false);
+      timeRef.current = savedTime;
+      drawFrame(savedTime);
+      setExportingFormat(null);
       setExportProgress(0);
       setPlaying(true);
     }
@@ -769,24 +945,72 @@ export function MotionCanvasPlayer({
           {uiTime.toFixed(1)}s / {totalDur.toFixed(1)}s
         </span>
 
-        <button
-          type="button"
-          disabled={exporting}
-          onClick={() => void handleExportWebM()}
-          className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[var(--mc-ink)] px-3.5 py-1.5 text-xs font-semibold text-[var(--mc-surface)] disabled:opacity-50"
-        >
-          {exporting ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+        <div ref={exportMenuRef} className="relative flex items-center gap-1.5">
+          {exportingFormat ? (
+            <>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--mc-ink)] px-3.5 py-1.5 font-mono text-xs font-semibold text-[var(--mc-surface)] tabular-nums">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                {exportingFormat.toUpperCase()} {exportProgress}%
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  cancelExportRef.current = true;
+                }}
+                aria-label="取消导出"
+                className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border border-[var(--mc-border)] bg-[var(--mc-surface)] text-[var(--mc-ink-muted)] hover:text-rose-600"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </>
           ) : (
-            <Download className="h-3.5 w-3.5" />
+            <button
+              type="button"
+              onClick={() => setExportMenuOpen((v) => !v)}
+              aria-expanded={exportMenuOpen}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[var(--mc-ink)] px-3.5 py-1.5 text-xs font-semibold text-[var(--mc-surface)] transition hover:opacity-90"
+            >
+              <Download className="h-3.5 w-3.5" />
+              导出
+              <ChevronDown className="h-3.5 w-3.5 opacity-75" />
+            </button>
           )}
-          {exporting ? `导出 ${exportProgress}%` : "导出 WebM"}
-        </button>
+
+          {exportMenuOpen && !exportingFormat && (
+            <div className="mc-card absolute bottom-full right-0 z-30 mb-2 w-48 overflow-hidden rounded-2xl p-1.5 text-[var(--mc-ink)] shadow-xl">
+              {EXPORT_OPTIONS.map((opt) => {
+                const Icon = opt.icon;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => void handleExport(opt.id)}
+                    className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs transition hover:bg-[var(--mc-surface-muted)]"
+                  >
+                    <span className="inline-flex items-center gap-2 font-semibold">
+                      <Icon className="h-3.5 w-3.5 text-[var(--mc-ink-muted)]" />
+                      {opt.label}
+                    </span>
+                    <span className="text-[10px] text-[var(--mc-ink-muted)]">
+                      {opt.tag}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </div>
 
-      {exportNotice && (
-        <div className="rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-600">
-          {exportNotice}
+      {exportStatus && (
+        <div
+          className={`rounded-xl px-3 py-2 text-xs ${
+            exportStatus.kind === "error"
+              ? "bg-rose-50 text-rose-600"
+              : "bg-emerald-50 text-emerald-700"
+          }`}
+        >
+          {exportStatus.text}
         </div>
       )}
     </div>
