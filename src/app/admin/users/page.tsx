@@ -110,36 +110,8 @@ export default function AdminUsersPage() {
         </div>
       )}
 
-      {/* 权限与会员说明 */}
-      <div className="grid gap-3 sm:grid-cols-3 text-xs">
-        <div className="rounded-2xl border border-[var(--mc-border)] bg-[var(--mc-surface)] p-4">
-          <div className="font-mono font-bold">角色权限（RBAC）</div>
-          <p className="mt-1 text-[var(--mc-ink-muted)]">
-            `admin` 拥有全部后台权限；`editor` 可审核与采集；`user` 仅使用前台工作空间。
-          </p>
-        </div>
-        <div className="rounded-2xl border border-[var(--mc-border)] bg-[var(--mc-surface)] p-4">
-          <div className="flex items-center gap-1 font-mono font-bold">
-            <Crown className="h-3.5 w-3.5 text-amber-500" />
-            会员等级拦截
-          </div>
-          <p className="mt-1 text-[var(--mc-ink-muted)]">
-            `free` 仅限快速通道（1 并发）；升级 `svip` 解锁 SVIP/极速高优通道与多并发。
-          </p>
-        </div>
-        <div className="rounded-2xl border border-[var(--mc-border)] bg-[var(--mc-surface)] p-4">
-          <div className="flex items-center gap-1 font-mono font-bold">
-            <Coins className="h-3.5 w-3.5 text-amber-500" />
-            积分账本控制
-          </div>
-          <p className="mt-1 text-[var(--mc-ink-muted)]">
-            工作台生成按档位扣 5/10/20 积分，失败自动退还；后台调整均记入审计流水。
-          </p>
-        </div>
-      </div>
-
       {/* 用户表格 */}
-      <div className="overflow-x-auto rounded-3xl border border-[var(--mc-border)] bg-[var(--mc-surface)]">
+      <div className="mc-card overflow-x-auto rounded-[22px]">
         <table className="w-full border-collapse text-left text-xs">
           <thead>
             <tr className="border-b border-[var(--mc-border)] bg-[var(--mc-surface-muted)] text-[var(--mc-ink-muted)]">

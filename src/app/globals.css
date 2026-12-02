@@ -2,29 +2,36 @@
 
 :root {
   color-scheme: light;
-  --mc-bg: #f7f5f0;
+  --mc-bg: #f3f4f6;
   --mc-surface: #ffffff;
-  --mc-surface-muted: #efece6;
-  --mc-sidebar: #f2efe8;
-  --mc-ink: #181818;
-  --mc-ink-muted: #6b6860;
-  --mc-border: #e5e1d8;
-  --mc-accent: #c5f038;
-  --mc-accent-ink: #181818;
-  --mc-lime: #c5f038;
+  --mc-surface-muted: #f7f8fa;
+  --mc-sidebar: #ffffff;
+  --mc-ink: #111111;
+  --mc-ink-muted: #71717a;
+  --mc-border: #e5e7eb;
+  --mc-accent: #111111;
+  --mc-accent-ink: #ffffff;
+  --mc-signal: #2563eb;
+  --mc-lime: #111111;
+
+  --mc-shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04),
+    0 10px 28px -18px rgba(15, 23, 42, 0.16);
+  --mc-shadow-card-hover: 0 2px 6px rgba(15, 23, 42, 0.05),
+    0 18px 36px -18px rgba(15, 23, 42, 0.22);
 
   --mc-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --mc-duration-fast: 150ms;
   --mc-duration-base: 220ms;
-  --mc-duration-drawer: 320ms;
+  --mc-duration-drawer: 300ms;
 }
 
 body {
   font-family:
-    -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", "PingFang SC",
     "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   background-color: var(--mc-bg);
   color: var(--mc-ink);
+  -webkit-font-smoothing: antialiased;
   transition:
     background-color var(--mc-duration-base) var(--mc-ease),
     color var(--mc-duration-base) var(--mc-ease);
@@ -34,29 +41,45 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-.lime-highlight {
-  position: relative;
-  display: inline-block;
-  z-index: 0;
+/* 极简 Bento 悬浮白卡（参考图核心质感） */
+.mc-card {
+  background-color: var(--mc-surface);
+  border: 1px solid color-mix(in srgb, var(--mc-border) 78%, transparent);
+  box-shadow: var(--mc-shadow-card);
+  transition:
+    transform var(--mc-duration-base) var(--mc-ease),
+    box-shadow var(--mc-duration-base) var(--mc-ease),
+    border-color var(--mc-duration-base) var(--mc-ease);
 }
 
-.lime-highlight::after {
-  content: "";
-  position: absolute;
-  left: -3px;
-  right: -3px;
-  bottom: 0.08em;
-  height: 0.36em;
-  background-color: var(--mc-accent);
-  opacity: 0.65;
-  border-radius: 4px;
-  z-index: -1;
+.mc-card-hover:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--mc-shadow-card-hover);
+  border-color: color-mix(in srgb, var(--mc-ink) 18%, transparent);
+}
+
+/* 参考图同款：黑底白字等宽序号胶囊 */
+.mc-index-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 19px;
+  padding: 0 5px;
+  border-radius: 5px;
+  background-color: var(--mc-ink);
+  color: var(--mc-surface);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.02em;
 }
 
 @keyframes mc-drawer-slide-in {
   from {
-    transform: translateX(28px);
-    opacity: 0.6;
+    transform: translateX(24px);
+    opacity: 0.65;
   }
   to {
     transform: translateX(0);
@@ -66,6 +89,62 @@ body {
 
 .mc-drawer-enter {
   animation: mc-drawer-slide-in var(--mc-duration-drawer) var(--mc-ease) both;
+}
+
+/* 迷你标本舞台微动效 */
+@keyframes mc-float-tilt {
+  0%, 100% {
+    transform: perspective(360px) rotateX(6deg) rotateY(-8deg) translateY(0px);
+  }
+  50% {
+    transform: perspective(360px) rotateX(-4deg) rotateY(8deg) translateY(-4px);
+  }
+}
+
+@keyframes mc-bar-pulse {
+  0%, 100% {
+    transform: scaleY(0.45);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes mc-shimmer-scan {
+  0% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+@keyframes mc-word-pop {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.72;
+  }
+  45% {
+    transform: scale(1.08);
+    opacity: 1;
+  }
+}
+
+.mc-anim-tilt {
+  animation: mc-float-tilt 4.2s ease-in-out infinite;
+}
+
+.mc-anim-bar {
+  transform-origin: bottom;
+  animation: mc-bar-pulse 2.2s ease-in-out infinite;
+}
+
+.mc-anim-shimmer {
+  animation: mc-shimmer-scan 2.8s ease-in-out infinite;
+}
+
+.mc-anim-word {
+  animation: mc-word-pop 2.4s ease-in-out infinite;
 }
 
 input[type="range"].mc-slider {

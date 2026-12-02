@@ -9,6 +9,7 @@ import {
 } from "react";
 
 export type ThemePresetId =
+  | "studio-minimal"
   | "paper-lime"
   | "obsidian-amber"
   | "nordic-sky"
@@ -17,7 +18,6 @@ export type ThemePresetId =
 export interface ThemePreset {
   id: ThemePresetId;
   name: string;
-  desc: string;
   isDark: boolean;
   bg: string;
   surface: string;
@@ -28,13 +28,58 @@ export interface ThemePreset {
   border: string;
   accent: string;
   accentInk: string;
+  signal: string;
 }
 
 export const THEME_PRESETS: ThemePreset[] = [
   {
+    id: "studio-minimal",
+    name: "极简标本",
+    isDark: false,
+    bg: "#F3F4F6",
+    surface: "#FFFFFF",
+    surfaceMuted: "#F7F8FA",
+    sidebar: "#FFFFFF",
+    ink: "#111111",
+    inkMuted: "#71717A",
+    border: "#E5E7EB",
+    accent: "#111111",
+    accentInk: "#FFFFFF",
+    signal: "#2563EB",
+  },
+  {
+    id: "nordic-sky",
+    name: "极昼蓝白",
+    isDark: false,
+    bg: "#F4F7FA",
+    surface: "#FFFFFF",
+    surfaceMuted: "#EEF3F8",
+    sidebar: "#FFFFFF",
+    ink: "#0F172A",
+    inkMuted: "#64748B",
+    border: "#E2E8F0",
+    accent: "#2563EB",
+    accentInk: "#FFFFFF",
+    signal: "#2563EB",
+  },
+  {
+    id: "obsidian-amber",
+    name: "暗夜胶片",
+    isDark: true,
+    bg: "#0B0C0F",
+    surface: "#15171C",
+    surfaceMuted: "#1E2128",
+    sidebar: "#101216",
+    ink: "#F4F4F5",
+    inkMuted: "#8B909A",
+    border: "#252932",
+    accent: "#FFFFFF",
+    accentInk: "#111111",
+    signal: "#F59E0B",
+  },
+  {
     id: "paper-lime",
     name: "暖纸酸橙",
-    desc: "温润纸感米白 + 高辨识酸橙绿",
     isDark: false,
     bg: "#F7F5F0",
     surface: "#FFFFFF",
@@ -45,41 +90,11 @@ export const THEME_PRESETS: ThemePreset[] = [
     border: "#E5E1D8",
     accent: "#C5F038",
     accentInk: "#181818",
-  },
-  {
-    id: "obsidian-amber",
-    name: "暗夜胶片",
-    desc: "电影剪辑台暗黑 + 暖琥珀金",
-    isDark: true,
-    bg: "#0C0C0E",
-    surface: "#16161A",
-    surfaceMuted: "#222228",
-    sidebar: "#111114",
-    ink: "#F4F4F5",
-    inkMuted: "#A1A1AA",
-    border: "#27272E",
-    accent: "#F59E0B",
-    accentInk: "#181818",
-  },
-  {
-    id: "nordic-sky",
-    name: "极昼青瓷",
-    desc: "通透浅灰白 + 冷静冰川蓝",
-    isDark: false,
-    bg: "#F4F7FA",
-    surface: "#FFFFFF",
-    surfaceMuted: "#E9EFF5",
-    sidebar: "#EDF2F7",
-    ink: "#0F172A",
-    inkMuted: "#475569",
-    border: "#DCE4EE",
-    accent: "#0284C7",
-    accentInk: "#FFFFFF",
+    signal: "#181818",
   },
   {
     id: "midnight-violet",
     name: "午夜霓虹",
-    desc: "深空暗紫底色 + 电光紫高光",
     isDark: true,
     bg: "#0B0A14",
     surface: "#151326",
@@ -90,28 +105,34 @@ export const THEME_PRESETS: ThemePreset[] = [
     border: "#2B264A",
     accent: "#A855F7",
     accentInk: "#FFFFFF",
+    signal: "#A855F7",
   },
 ];
 
-const THEME_STORAGE_KEY = "motioncopy_theme_v1";
+const THEME_STORAGE_KEY = "motioncopy_theme_v2";
 
 function computeContrastInk(hexColor: string): string {
   const clean = hexColor.replace("#", "");
-  if (clean.length !== 6) return "#181818";
+  if (clean.length !== 6) return "#FFFFFF";
   const r = parseInt(clean.slice(0, 2), 16);
   const g = parseInt(clean.slice(2, 4), 16);
   const b = parseInt(clean.slice(4, 6), 16);
   const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-  return luminance > 0.62 ? "#181818" : "#FFFFFF";
+  return luminance > 0.62 ? "#111111" : "#FFFFFF";
 }
 
-function applyThemeToDocument(presetId: ThemePresetId, customAccent: string | null) {
+function applyThemeToDocument(
+  presetId: ThemePresetId,
+  customAccent: string | null
+) {
   if (typeof document === "undefined") return;
   const preset =
     THEME_PRESETS.find((p) => p.id === presetId) ?? THEME_PRESETS[0];
   const root = document.documentElement;
   const accent = customAccent || preset.accent;
-  const accentInk = customAccent ? computeContrastInk(customAccent) : preset.accentInk;
+  const accentInk = customAccent
+    ? computeContrastInk(customAccent)
+    : preset.accentInk;
 
   root.dataset.theme = preset.id;
   root.style.colorScheme = preset.isDark ? "dark" : "light";
@@ -124,6 +145,7 @@ function applyThemeToDocument(presetId: ThemePresetId, customAccent: string | nu
   root.style.setProperty("--mc-border", preset.border);
   root.style.setProperty("--mc-accent", accent);
   root.style.setProperty("--mc-accent-ink", accentInk);
+  root.style.setProperty("--mc-signal", customAccent || preset.signal);
   root.style.setProperty("--mc-lime", accent);
 }
 
@@ -133,13 +155,16 @@ interface ThemeContextValue {
   customAccent: string | null;
   setPreset: (id: ThemePresetId) => void;
   setCustomAccent: (hex: string | null) => void;
-  hydrateFromRemote: (presetId?: string | null, accentColor?: string | null) => void;
+  hydrateFromRemote: (
+    presetId?: string | null,
+    accentColor?: string | null
+  ) => void;
 }
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [presetId, setPresetId] = useState<ThemePresetId>("paper-lime");
+  const [presetId, setPresetId] = useState<ThemePresetId>("studio-minimal");
   const [customAccent, setCustomAccentState] = useState<string | null>(null);
 
   useEffect(() => {
@@ -152,7 +177,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
         };
         const validPreset = THEME_PRESETS.some((p) => p.id === parsed.presetId)
           ? (parsed.presetId as ThemePresetId)
-          : "paper-lime";
+          : "studio-minimal";
         const accent = parsed.customAccent ?? null;
         setPresetId(validPreset);
         setCustomAccentState(accent);
@@ -160,22 +185,25 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
         return;
       }
     } catch {
-      // 忽略本地存储读取异常
-    }
-    applyThemeToDocument("paper-lime", null);
-  }, []);
-
-  const persist = useCallback((nextPreset: ThemePresetId, nextAccent: string | null) => {
-    applyThemeToDocument(nextPreset, nextAccent);
-    try {
-      window.localStorage.setItem(
-        THEME_STORAGE_KEY,
-        JSON.stringify({ presetId: nextPreset, customAccent: nextAccent })
-      );
-    } catch {
       // 忽略异常
     }
+    applyThemeToDocument("studio-minimal", null);
   }, []);
+
+  const persist = useCallback(
+    (nextPreset: ThemePresetId, nextAccent: string | null) => {
+      applyThemeToDocument(nextPreset, nextAccent);
+      try {
+        window.localStorage.setItem(
+          THEME_STORAGE_KEY,
+          JSON.stringify({ presetId: nextPreset, customAccent: nextAccent })
+        );
+      } catch {
+        // 忽略异常
+      }
+    },
+    []
+  );
 
   const setPreset = useCallback(
     (id: ThemePresetId) => {
@@ -196,11 +224,20 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
   const hydrateFromRemote = useCallback(
     (remotePreset?: string | null, remoteAccent?: string | null) => {
+      if (typeof window !== "undefined") {
+        const hasV2Choice = Boolean(
+          window.localStorage.getItem(THEME_STORAGE_KEY)
+        );
+        // 升级到 V1.3 极简风时，避免旧账号默认 paper-lime 覆盖新视觉
+        if (!hasV2Choice && remotePreset === "paper-lime" && !remoteAccent) {
+          return;
+        }
+      }
       const valid = THEME_PRESETS.find((p) => p.id === remotePreset)?.id;
       if (valid) {
         setPresetId(valid);
-        setCustomAccentState(remoteAccent ?? null);
-        persist(valid, remoteAccent ?? null);
+        setCustomAccentState(remoteAccent || null);
+        persist(valid, remoteAccent || null);
       }
     },
     [persist]

@@ -27,23 +27,21 @@ export function CopyButton({
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
     } catch {
-      // 忽略剪贴板权限异常
+      // 忽略异常
     }
   }
 
   const baseStyle = copied
-    ? "border-[#181818] bg-[#C5F038] text-[#181818]"
-    : variant === "dark"
-      ? "border-[#181818] bg-[#181818] text-white hover:bg-[#2d2d2d]"
-      : variant === "lime"
-        ? "border-[#b4df2b] bg-[#C5F038] text-[#181818] hover:bg-[#d2f659]"
-        : "border-[#DDD8CE] bg-white text-[#181818] hover:border-[#181818]";
+    ? "border-[var(--mc-ink)] bg-[var(--mc-ink)] text-[var(--mc-surface)]"
+    : variant === "dark" || variant === "lime"
+      ? "border-[var(--mc-ink)] bg-[var(--mc-ink)] text-[var(--mc-surface)] hover:opacity-90"
+      : "border-[var(--mc-border)] bg-[var(--mc-surface)] text-[var(--mc-ink)] hover:border-[var(--mc-ink)]";
 
   return (
     <button
       type="button"
       onClick={handleCopy}
-      className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium transition ${baseStyle} ${className}`}
+      className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition ${baseStyle} ${className}`}
     >
       {copied ? (
         <Check className="h-3.5 w-3.5" />

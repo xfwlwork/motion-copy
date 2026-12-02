@@ -5,17 +5,11 @@ import Link from "next/link";
 import {
   ChevronLeft,
   ChevronRight,
-  Clock,
   ExternalLink,
   Film,
   Heart,
   Maximize2,
-  Music,
-  Scale,
-  Star,
-  Subtitles,
   Terminal,
-  Type,
   X,
 } from "lucide-react";
 import type { TemplateRecord } from "@/types/template";
@@ -35,14 +29,6 @@ interface TemplateDrawerProps {
   onToast: (message: string) => void;
 }
 
-const POSTER_THEMES: Record<string, string> = {
-  文字排版: "from-[#EEF4DC] via-[#E5EDD0] to-[#DAE5BE]",
-  信息图解: "from-[#E6EFF8] via-[#DCE8F4] to-[#D1E0F0]",
-  界面演示: "from-[#ECE9F8] via-[#E2DEF3] to-[#D7D2ED]",
-  场景叙事: "from-[#F7EFE2] via-[#EFE5D4] to-[#E6D9C3]",
-  背景特效: "from-[#E2F2EE] via-[#D6EBE5] to-[#C8E3DC]",
-};
-
 export function TemplateDrawer({
   template,
   allTemplates,
@@ -55,7 +41,6 @@ export function TemplateDrawer({
   onSelectTemplate,
   onToast,
 }: TemplateDrawerProps) {
-  // 键盘导航：Esc 关闭，← / → 切换模板
   useEffect(() => {
     if (!template) return;
 
@@ -93,7 +78,6 @@ export function TemplateDrawer({
     };
   }, [template, onClose, onNavigate]);
 
-  // 计算相似模板推荐（同分类 + 同框架 + 风格重合度）
   const relatedTemplates = useMemo(() => {
     if (!template) return [];
     return allTemplates
@@ -103,9 +87,6 @@ export function TemplateDrawer({
         if (item.framework === template.framework) score += 2;
         for (const cat of item.categories) {
           if (template.categories.includes(cat)) score += 3;
-        }
-        for (const tag of item.styleTags) {
-          if (template.styleTags.includes(tag)) score += 1;
         }
         return { item, score };
       })
@@ -118,86 +99,81 @@ export function TemplateDrawer({
 
   const mediaSrc = template.media.localPath || template.media.sourceUrl;
   const hasVisualMedia =
-    (template.media.status === "ready" || template.media.status === "external_only") &&
+    (template.media.status === "ready" ||
+      template.media.status === "external_only") &&
     Boolean(mediaSrc);
-
-  const primaryCategory = template.categories[0] ?? "场景叙事";
-  const posterGradient = POSTER_THEMES[primaryCategory] ?? POSTER_THEMES["场景叙事"];
 
   const cloneCommand = `git clone ${template.repoUrl}.git\ncd ${template.originalName}\nnpm install\n${template.commands.dev?.split("#")[0].trim() || "npm run dev"}`;
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-[#181818]/45 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex justify-end bg-black/45 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
-      aria-label={`预览与 Remix：${template.title}`}
+      aria-label={template.title}
       onClick={onClose}
     >
       <div
-        className="mc-drawer-enter flex h-full w-full max-w-[1060px] flex-col bg-[var(--mc-bg)] text-[var(--mc-ink)] shadow-2xl"
+        className="mc-drawer-enter flex h-full w-full max-w-[1040px] flex-col bg-[var(--mc-bg)] text-[var(--mc-ink)] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* 抽屉顶部控制条 */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--mc-border)] bg-[var(--mc-surface)] px-5 py-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--mc-border)]/70 bg-[var(--mc-surface)] px-5 py-3.5">
           <div className="flex items-center gap-2">
-            <div className="inline-flex items-center rounded-full border border-[#DFDAD0] bg-white p-0.5">
+            <div className="inline-flex items-center rounded-full border border-[var(--mc-border)] bg-[var(--mc-surface)] p-0.5">
               <button
                 type="button"
                 onClick={() => onNavigate(-1)}
                 disabled={totalCount <= 1}
-                aria-label="上一个模板"
-                className="cursor-pointer rounded-full p-1 text-[#181818] transition hover:bg-[#EFECE6] disabled:opacity-40"
+                aria-label="上一个"
+                className="cursor-pointer rounded-full p-1 transition hover:bg-[var(--mc-surface-muted)] disabled:opacity-40"
               >
                 <ChevronLeft className="h-4 w-4" />
               </button>
-              <span className="tabular-nums px-2 font-mono text-[11px] text-[#6B6860]">
-                {currentIndex + 1} / {totalCount}
+              <span className="tabular-nums px-2 font-mono text-[11px] text-[var(--mc-ink-muted)]">
+                {String(currentIndex + 1).padStart(2, "0")} /{" "}
+                {String(totalCount).padStart(2, "0")}
               </span>
               <button
                 type="button"
                 onClick={() => onNavigate(1)}
                 disabled={totalCount <= 1}
-                aria-label="下一个模板"
-                className="cursor-pointer rounded-full p-1 text-[#181818] transition hover:bg-[#EFECE6] disabled:opacity-40"
+                aria-label="下一个"
+                className="cursor-pointer rounded-full p-1 transition hover:bg-[var(--mc-surface-muted)] disabled:opacity-40"
               >
                 <ChevronRight className="h-4 w-4" />
               </button>
             </div>
-            <span className="hidden font-mono text-[11px] text-[#6B6860] sm:inline">
-              ← → 切换 · Esc 关闭
-            </span>
           </div>
 
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => onToggleFavorite(template.slug)}
-              aria-label={isFavorite ? "取消收藏" : "收藏模板"}
               className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition ${
                 isFavorite
-                  ? "border-rose-300 bg-rose-50 text-rose-700"
-                  : "border-[#DFDAD0] bg-white text-[#181818] hover:border-[#181818]"
+                  ? "border-rose-300 bg-rose-50 text-rose-600"
+                  : "border-[var(--mc-border)] bg-[var(--mc-surface)] text-[var(--mc-ink)]"
               }`}
             >
-              <Heart className={`h-3.5 w-3.5 ${isFavorite ? "fill-rose-500 text-rose-500" : ""}`} />
+              <Heart
+                className={`h-3.5 w-3.5 ${isFavorite ? "fill-rose-500 text-rose-500" : ""}`}
+              />
               {isFavorite ? "已收藏" : "收藏"}
             </button>
 
             <Link
               href={`/templates/${template.slug}`}
-              className="hidden items-center gap-1 rounded-full border border-[#DFDAD0] bg-white px-3 py-1.5 text-xs font-medium text-[#181818] transition hover:border-[#181818] sm:inline-flex"
-              title="在独立详情页打开"
+              className="hidden items-center gap-1 rounded-full border border-[var(--mc-border)] bg-[var(--mc-surface)] px-3 py-1.5 text-xs font-medium sm:inline-flex"
             >
               <Maximize2 className="h-3.5 w-3.5" />
-              详情页
+              详情
             </Link>
 
             <a
               href={template.repoUrl}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1 rounded-full bg-[#181818] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[#2E2E2E]"
+              className="inline-flex items-center gap-1 rounded-full bg-[var(--mc-ink)] px-3.5 py-1.5 text-xs font-semibold text-[var(--mc-surface)]"
             >
               GitHub
               <ExternalLink className="h-3 w-3" />
@@ -206,68 +182,43 @@ export function TemplateDrawer({
             <button
               type="button"
               onClick={onClose}
-              aria-label="关闭抽屉"
-              className="cursor-pointer rounded-full border border-[#DFDAD0] bg-white p-1.5 text-[#6B6860] transition hover:border-[#181818] hover:text-[#181818]"
+              aria-label="关闭"
+              className="cursor-pointer rounded-full p-1.5 text-[var(--mc-ink-muted)] hover:bg-[var(--mc-surface-muted)]"
             >
               <X className="h-4 w-4" />
             </button>
           </div>
         </div>
 
-        {/* 抽屉内容滚动区 */}
         <div className="flex-1 overflow-y-auto px-5 py-6 sm:px-6">
-          <div className="grid gap-6 lg:grid-cols-12">
-            {/* 左栏：预览 + 摘要 + 克隆命令 + 相似模板 */}
-            <div className="space-y-5 lg:col-span-6">
+          <div className="grid gap-5 lg:grid-cols-12">
+            <div className="space-y-4 lg:col-span-6">
               <div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="rounded-full bg-[#C5F038] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[#181818]">
-                    {template.framework}
+                <div className="flex items-center gap-2">
+                  <span className="mc-index-badge">
+                    {String(currentIndex + 1).padStart(2, "0")}
                   </span>
-                  {template.categories.map((cat) => (
-                    <span
-                      key={cat}
-                      className="rounded-full bg-[#EAE6DC] px-2.5 py-0.5 text-[11px] font-medium text-[#4A4741]"
-                    >
-                      {cat}
-                    </span>
-                  ))}
-                  <span className="inline-flex items-center gap-1 rounded-full border border-[#DFDAD0] bg-white px-2.5 py-0.5 font-mono text-[11px] text-[#6B6860]">
-                    <Scale className="h-3 w-3" />
-                    {template.license ?? "未声明协议"}
-                  </span>
+                  <h2 className="text-lg font-extrabold tracking-tight">
+                    {template.title}
+                  </h2>
                 </div>
-
-                <h2 className="mt-2.5 text-xl font-extrabold leading-snug text-[#181818]">
-                  {template.title}
-                </h2>
-                <p className="mt-1.5 text-xs leading-relaxed text-[#5E5B53]">
-                  {template.summary}
-                </p>
-
-                <div className="mt-2.5 flex flex-wrap items-center gap-3 font-mono text-[11px] text-[#6B6860] tabular-nums">
-                  <span className="text-[#181818]">{template.repoFullName}</span>
-                  <span className="inline-flex items-center gap-1">
-                    <Star className="h-3 w-3 text-[#181818]" />
-                    {template.stars}
-                  </span>
+                <div className="mt-1.5 flex flex-wrap items-center gap-2 font-mono text-[11px] text-[var(--mc-ink-muted)]">
+                  <span>{template.framework}</span>
+                  <span>·</span>
+                  <span>{template.repoFullName}</span>
                   {template.width && template.height && (
-                    <span>
-                      {template.width}×{template.height}
-                    </span>
-                  )}
-                  {template.durationSec && (
-                    <span className="inline-flex items-center gap-1">
-                      <Clock className="h-3 w-3" />
-                      {template.durationSec}s
-                    </span>
+                    <>
+                      <span>·</span>
+                      <span>
+                        {template.width}×{template.height}
+                      </span>
+                    </>
                   )}
                 </div>
               </div>
 
-              {/* 预览画布 */}
-              <div className="overflow-hidden rounded-3xl border border-[#E5E1D8] bg-white">
-                <div className="flex min-h-[220px] items-center justify-center bg-[#EFECE6]">
+              <div className="mc-card overflow-hidden rounded-[22px] p-3">
+                <div className="flex min-h-[220px] items-center justify-center overflow-hidden rounded-[16px] bg-[#0F1115]">
                   {hasVisualMedia && template.media.kind === "video" ? (
                     <video
                       src={mediaSrc}
@@ -276,7 +227,7 @@ export function TemplateDrawer({
                       loop
                       muted
                       playsInline
-                      className="max-h-[340px] w-full bg-[#181818] object-contain"
+                      className="max-h-[340px] w-full object-contain"
                     />
                   ) : hasVisualMedia &&
                     (template.media.kind === "gif" ||
@@ -285,102 +236,53 @@ export function TemplateDrawer({
                     <img
                       src={mediaSrc}
                       alt={template.title}
-                      className="max-h-[340px] w-full bg-[#181818] object-contain"
+                      className="max-h-[340px] w-full object-contain"
                     />
                   ) : (
-                    <div
-                      className={`flex w-full flex-col items-center justify-center bg-gradient-to-br ${posterGradient} px-6 py-9 text-center`}
-                    >
-                      <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#181818] text-[#C5F038]">
-                        <Film className="h-5 w-5" />
+                    <div className="flex flex-col items-center justify-center py-12 text-center text-white">
+                      <Film className="h-7 w-7 opacity-60" />
+                      <div className="mt-2 font-mono text-xs">
+                        {template.framework}
                       </div>
-                      <p className="mt-3 text-sm font-bold text-[#181818]">
-                        {template.title}
-                      </p>
-                      <p className="mt-1 max-w-sm text-[11px] leading-relaxed text-[#5E5B53]">
-                        源仓库未附带预渲染视频，右侧已自动解析其全部结构化参数，可直接生成成品 Remix Prompt。
-                      </p>
-                      {template.media.renderCommand && (
-                        <div className="mt-3 flex flex-wrap items-center justify-center gap-2 rounded-full border border-[#181818]/15 bg-white/85 px-3 py-1 font-mono text-[11px] text-[#181818]">
-                          <code>
-                            {template.media.renderCommand.split("#")[0].trim()}
-                          </code>
-                        </div>
-                      )}
                     </div>
                   )}
                 </div>
-
-                <div className="flex flex-wrap items-center gap-4 border-t border-[#ECE8DF] bg-[#FCFBF8] px-4 py-2.5 text-[11px] text-[#6B6860]">
-                  <span className="inline-flex items-center gap-1">
-                    <Subtitles className="h-3.5 w-3.5" />
-                    字幕：{template.tracks.hasCaptions ? "支持" : "无"}
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <Music className="h-3.5 w-3.5" />
-                    音频：{template.tracks.audioFiles.length} 轨
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <Type className="h-3.5 w-3.5" />
-                    字体：{template.tracks.customFonts.length} 个
-                  </span>
-                </div>
               </div>
 
-              {/* 创作意图 */}
-              {template.creativeIntent && (
-                <div className="rounded-2xl border border-[#E5E1D8] bg-white p-4">
-                  <div className="text-xs font-bold text-[#181818]">
-                    创作思路（抽自 BRIEF.md）
-                  </div>
-                  <p className="mt-1.5 text-xs leading-relaxed text-[#5E5B53]">
-                    {template.creativeIntent}
-                  </p>
-                </div>
-              )}
-
-              {/* 克隆与运行 */}
-              <div className="rounded-2xl border border-[#E5E1D8] bg-white p-4">
+              <div className="mc-card rounded-[22px] p-4">
                 <div className="flex items-center justify-between">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#181818]">
-                    <Terminal className="h-3.5 w-3.5 text-[#6B6860]" />
-                    本地克隆与预览
+                  <span className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold">
+                    <Terminal className="h-3.5 w-3.5 text-[var(--mc-ink-muted)]" />
+                    CLI
                   </span>
-                  <CopyButton text={cloneCommand} label="复制命令" />
+                  <CopyButton text={cloneCommand} label="复制" />
                 </div>
-                <pre className="mt-2.5 overflow-x-auto rounded-xl bg-[#181818] p-3 font-mono text-[11px] leading-relaxed text-[#C5F038]">
+                <pre className="mt-2.5 overflow-x-auto rounded-2xl bg-[#0F1115] p-3.5 font-mono text-[11px] text-zinc-200">
                   {cloneCommand}
                 </pre>
               </div>
 
-              {/* 相似模板推荐 */}
               {relatedTemplates.length > 0 && (
-                <div className="space-y-2.5">
-                  <div className="text-xs font-bold text-[#181818]">
-                    相似开源模板推荐
-                  </div>
-                  <div className="grid gap-2 sm:grid-cols-3">
-                    {relatedTemplates.map((rel) => (
-                      <button
-                        key={rel.slug}
-                        type="button"
-                        onClick={() => onSelectTemplate(rel.slug)}
-                        className="cursor-pointer rounded-2xl border border-[#E5E1D8] bg-white p-3 text-left transition hover:border-[#181818]"
-                      >
-                        <div className="font-mono text-[10px] text-[#6B6860]">
-                          {rel.framework} · ★ {rel.stars}
-                        </div>
-                        <div className="mt-1 line-clamp-2 text-xs font-semibold text-[#181818]">
-                          {rel.title}
-                        </div>
-                      </button>
-                    ))}
-                  </div>
+                <div className="grid grid-cols-3 gap-2.5">
+                  {relatedTemplates.map((rel, i) => (
+                    <button
+                      key={rel.slug}
+                      type="button"
+                      onClick={() => onSelectTemplate(rel.slug)}
+                      className="mc-card mc-card-hover cursor-pointer rounded-2xl p-3 text-left"
+                    >
+                      <span className="mc-index-badge">
+                        {String(i + 1).padStart(2, "0")}
+                      </span>
+                      <div className="mt-2 line-clamp-1 text-xs font-bold">
+                        {rel.title}
+                      </div>
+                    </button>
+                  ))}
                 </div>
               )}
             </div>
 
-            {/* 右栏：可交互 Remix 工作台 */}
             <div className="lg:col-span-6">
               <RemixStudio
                 template={template}

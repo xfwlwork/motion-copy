@@ -33,7 +33,7 @@ class User(Base):
     credits: Mapped[int] = mapped_column(Integer, default=50)
 
     # 个性化偏好（主题、强调色、默认 AI 工具）
-    theme_preset: Mapped[str] = mapped_column(String(32), default="paper-lime")
+    theme_preset: Mapped[str] = mapped_column(String(32), default="studio-minimal")
     accent_color: Mapped[str | None] = mapped_column(String(24), nullable=True)
     default_ai_tool: Mapped[str] = mapped_column(String(32), default="claude-code")
 

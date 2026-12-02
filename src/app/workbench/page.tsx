@@ -3,17 +3,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CheckCircle2,
-  Clock,
   Coins,
   Crown,
-  Edit3,
   ImagePlus,
   Loader2,
   Lock,
   Play,
   Save,
-  Sparkles,
-  Trash2,
   Wand2,
   X,
   Zap,
@@ -28,16 +24,17 @@ import type {
 import { ApiError, apiFetch, getStoredToken } from "@/lib/api-client";
 import { useAuth } from "@/contexts/AuthContext";
 import { MotionCanvasPlayer } from "@/components/MotionCanvasPlayer";
+import { PresetStagePreview } from "@/components/PresetStagePreview";
 import {
   MembershipGateModal,
   type GateReason,
 } from "@/components/MembershipGateModal";
 
-const STATUS_BADGE: Record<string, { label: string; cls: string }> = {
-  queued: { label: "等待中", cls: "bg-sky-500/15 text-sky-600" },
-  processing: { label: "制作中", cls: "bg-amber-500/15 text-amber-600" },
-  completed: { label: "制作成功", cls: "bg-emerald-500/15 text-emerald-600" },
-  failed: { label: "制作失败", cls: "bg-rose-500/15 text-rose-600" },
+const STATUS_META: Record<string, { label: string; dot: string }> = {
+  queued: { label: "等待中", dot: "bg-sky-500" },
+  processing: { label: "制作中", dot: "bg-amber-500 animate-pulse" },
+  completed: { label: "制作成功", dot: "bg-emerald-500" },
+  failed: { label: "失败", dot: "bg-rose-500" },
 };
 
 const TIER_LABELS: Record<SpeedTier, string> = {
@@ -53,34 +50,37 @@ export default function WorkbenchPage() {
   const [tiers, setTiers] = useState<WorkbenchTierPreset[]>([]);
   const [jobs, setJobs] = useState<WorkbenchJobRecord[]>([]);
 
-  // 创作表单状态
   const [templateId, setTemplateId] =
     useState<WorkbenchTemplatePreset["id"]>("popup-quote");
   const [scriptText, setScriptText] = useState("");
   const [speedTier, setSpeedTier] = useState<SpeedTier>("fast");
-  const [accentColor, setAccentColor] = useState("#C5F038");
+  const [accentColor, setAccentColor] = useState("#2563EB");
   const [refImageUrl, setRefImageUrl] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
-  // 在线观看 + 局部改字弹窗状态
   const [viewingJob, setViewingJob] = useState<WorkbenchJobRecord | null>(null);
-  const [editingSpec, setEditingSpec] = useState<WorkbenchSceneSpec | null>(null);
+  const [editingSpec, setEditingSpec] = useState<WorkbenchSceneSpec | null>(
+    null
+  );
   const [activeSceneIdx, setActiveSceneIdx] = useState<number>(0);
   const [savingSpec, setSavingSpec] = useState(false);
 
-  // 会员/积分拦截弹窗与 Toast
   const [gateReason, setGateReason] = useState<GateReason | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast((c) => (c === msg ? null : c)), 2500);
+    setTimeout(() => setToast((c) => (c === msg ? null : c)), 2400);
   }, []);
 
-  // 加载标准模板与三档规则
   useEffect(() => {
+    const tplParam =
+      typeof window !== "undefined"
+        ? new URLSearchParams(window.location.search).get("tpl")
+        : null;
+
     apiFetch<{
       templates: WorkbenchTemplatePreset[];
       tiers: WorkbenchTierPreset[];
@@ -88,10 +88,12 @@ export default function WorkbenchPage() {
       .then((res) => {
         setTemplates(res.templates);
         setTiers(res.tiers);
-        if (res.templates[0]) {
-          setTemplateId(res.templates[0].id);
-          setAccentColor(res.templates[0].defaultAccent);
-          setScriptText(res.templates[0].sampleScript);
+        const target =
+          res.templates.find((t) => t.id === tplParam) ?? res.templates[0];
+        if (target) {
+          setTemplateId(target.id);
+          setAccentColor(target.defaultAccent);
+          setScriptText(target.sampleScript);
         }
       })
       .catch(() => {});
@@ -114,7 +116,6 @@ export default function WorkbenchPage() {
     void loadJobs();
   }, [loadJobs]);
 
-  // 监听仍在排队或制作中的任务，通过 SSE/短轮询实时更新状态
   const activeJobIds = useMemo(
     () =>
       jobs
@@ -162,7 +163,7 @@ export default function WorkbenchPage() {
       return;
     }
     if (file.size > 4 * 1024 * 1024) {
-      showToast("参考图片不能超过 4MB");
+      showToast("图片需小于 4MB");
       return;
     }
     setUploading(true);
@@ -170,7 +171,7 @@ export default function WorkbenchPage() {
       const dataUrl = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(String(reader.result));
-        reader.onerror = () => reject(new Error("读取图片失败"));
+        reader.onerror = () => reject(new Error("读取失败"));
         reader.readAsDataURL(file);
       });
       const res = await apiFetch<{ url: string }>("/workbench/upload", {
@@ -178,16 +179,15 @@ export default function WorkbenchPage() {
         body: JSON.stringify({ filename: file.name, data_url: dataUrl }),
       });
       setRefImageUrl(res.url);
-      showToast("已导入参考图片");
+      showToast("已附加参考图");
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "上传参考图失败");
+      showToast(err instanceof Error ? err.message : "上传失败");
     } finally {
       setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
     }
   }
 
-  // 订阅单个刚创建任务的 SSE 流（最快响应等待中 → 制作中 → 制作成功）
   const subscribeJobSse = useCallback(
     async (jobId: number) => {
       const token = getStoredToken();
@@ -216,12 +216,12 @@ export default function WorkbenchPage() {
                 prev.map((j) => (j.id === updated.id ? updated : j))
               );
               if (updated.status === "completed") {
-                showToast(`任务 #${updated.id} 制作成功，可在线观看并局部改字`);
+                showToast(`#${updated.id} 制作成功`);
                 void refreshMe();
                 return;
               }
               if (updated.status === "failed") {
-                showToast(`任务 #${updated.id} 制作失败，积分已退还`);
+                showToast(`#${updated.id} 失败，积分已退`);
                 void refreshMe();
                 return;
               }
@@ -231,7 +231,7 @@ export default function WorkbenchPage() {
           }
         }
       } catch {
-        // 交由短轮询兜底
+        // 短轮询兜底
       }
     },
     [refreshMe, showToast]
@@ -244,22 +244,21 @@ export default function WorkbenchPage() {
       return;
     }
     if (!scriptText.trim()) {
-      showToast("请先输入口播文本或字幕内容");
+      showToast("请输入口播文本");
       return;
     }
 
-    // 前端即时会员/积分预拦截体验（后端同样强校验，防止绕过）
     if (currentTier?.requiresSvip && user.membership_tier !== "svip") {
       setGateReason({
         code: "MEMBERSHIP_REQUIRED",
-        message: `「${currentTier.label}」通道为 SVIP 会员专享，升级 SVIP 后可解锁高优插队、去水印与多任务并发。`,
+        message: `「${currentTier.label}」通道仅限 SVIP 会员使用。`,
       });
       return;
     }
     if (currentTier && user.credits < currentTier.credits) {
       setGateReason({
         code: "INSUFFICIENT_CREDITS",
-        message: `积分不足：本次「${currentTier.label}」制作需消耗 ${currentTier.credits} 积分，你当前剩余 ${user.credits} 积分。`,
+        message: `需 ${currentTier.credits} 积分，当前剩余 ${user.credits}。`,
         requiredCredits: currentTier.credits,
         currentCredits: user.credits,
       });
@@ -279,9 +278,7 @@ export default function WorkbenchPage() {
         }),
       });
       setJobs((prev) => [job, ...prev]);
-      showToast(
-        `已提交制作任务 #${job.id}（扣除 ${job.credits_cost} 积分，正在排队生成）`
-      );
+      showToast(`已提交 #${job.id} (-${job.credits_cost})`);
       void refreshMe();
       void subscribeJobSse(job.id);
     } catch (err) {
@@ -296,7 +293,7 @@ export default function WorkbenchPage() {
           message: err.message,
         });
       } else {
-        showToast(err instanceof Error ? err.message : "提交制作失败");
+        showToast(err instanceof Error ? err.message : "提交失败");
       }
     } finally {
       setSubmitting(false);
@@ -306,7 +303,9 @@ export default function WorkbenchPage() {
   function openPlayerModal(job: WorkbenchJobRecord) {
     if (!job.scene_spec) return;
     setViewingJob(job);
-    setEditingSpec(JSON.parse(JSON.stringify(job.scene_spec)) as WorkbenchSceneSpec);
+    setEditingSpec(
+      JSON.parse(JSON.stringify(job.scene_spec)) as WorkbenchSceneSpec
+    );
     setActiveSceneIdx(0);
   }
 
@@ -337,55 +336,55 @@ export default function WorkbenchPage() {
       );
       setJobs((prev) => prev.map((j) => (j.id === updated.id ? updated : j)));
       setViewingJob(updated);
-      showToast("局部文字修改已保存（零额外积分消耗）");
+      showToast("已保存修改");
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "保存修改失败");
+      showToast(err instanceof Error ? err.message : "保存失败");
     } finally {
       setSavingSpec(false);
     }
   }
 
   return (
-    <main className="mx-auto max-w-[1240px] px-5 pb-16 pt-6 sm:px-8">
+    <main className="mx-auto max-w-[1160px] px-5 pb-16 pt-8 sm:px-8">
       {toast && (
         <div className="fixed left-1/2 top-5 z-[60] flex -translate-x-1/2 items-center gap-2 rounded-full bg-[var(--mc-ink)] px-4 py-2 text-xs font-medium text-[var(--mc-surface)] shadow-xl">
-          <CheckCircle2 className="h-3.5 w-3.5 text-[var(--mc-accent)]" />
+          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
           <span>{toast}</span>
         </div>
       )}
 
-      {/* 顶部标题 + 会员与积分余额栏 */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--mc-border)] pb-5">
-        <div className="flex items-center gap-3">
-          <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[var(--mc-accent)] text-[var(--mc-accent-ink)]">
-            <Wand2 className="h-5 w-5" />
+      {/* 极简页头：大数字 + 标题 + 积分胶囊 */}
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <div className="flex items-end gap-3">
+          <span className="font-mono text-4xl font-black leading-none tracking-tighter tabular-nums sm:text-5xl">
+            {String(templates.length || 3).padStart(2, "0")}
           </span>
-          <div>
-            <h1 className="text-xl font-extrabold tracking-tight">
+          <div className="pb-0.5">
+            <div className="font-mono text-[10px] font-semibold uppercase tracking-widest text-[var(--mc-ink-muted)]">
+              WORKBENCH
+            </div>
+            <h1 className="text-xl font-extrabold leading-tight tracking-tight sm:text-2xl">
               在线动效工作台
             </h1>
-            <p className="text-xs text-[var(--mc-ink-muted)]">
-              无需订阅海外 AI 编程工具 · 选定标准小动效 → 导入口播与参考图 → 异步生成 → 在线观看并局部改字
-            </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5 text-xs">
+        <div className="flex items-center gap-2 text-xs">
           {user ? (
             <>
               <span
-                className={`inline-flex items-center gap-1 rounded-full px-3 py-1.5 font-bold ${
+                className={`inline-flex items-center gap-1 rounded-full px-3 py-1.5 font-semibold ${
                   user.membership_tier === "svip"
-                    ? "bg-amber-500/20 text-amber-600"
-                    : "border border-[var(--mc-border)] bg-[var(--mc-surface)] text-[var(--mc-ink-muted)]"
+                    ? "bg-[var(--mc-ink)] text-[var(--mc-surface)]"
+                    : "mc-card text-[var(--mc-ink-muted)]"
                 }`}
               >
-                <Crown className="h-3.5 w-3.5" />
-                {user.membership_tier === "svip" ? "SVIP 会员" : "免费体验版"}
+                <Crown className="h-3 w-3 text-amber-400" />
+                {user.membership_tier === "svip" ? "SVIP" : "Free"}
               </span>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--mc-border)] bg-[var(--mc-surface)] px-3.5 py-1.5 font-mono font-bold">
+              <span className="mc-card inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 font-mono font-bold tabular-nums">
                 <Coins className="h-3.5 w-3.5 text-amber-500" />
-                {user.credits} 积分
+                {user.credits}
               </span>
             </>
           ) : (
@@ -394,108 +393,83 @@ export default function WorkbenchPage() {
               onClick={() => setLoginModalOpen(true)}
               className="cursor-pointer rounded-full bg-[var(--mc-ink)] px-4 py-2 text-xs font-semibold text-[var(--mc-surface)]"
             >
-              登录领取 50 体验积分
+              登录
             </button>
           )}
         </div>
-      </div>
+      </header>
 
-      {/* 步骤 1：选择标准化可在线生成模板 */}
-      <section className="mt-6">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-bold">1. 选择标准小动效模板</h2>
-          <span className="text-[11px] text-[var(--mc-ink-muted)]">
-            均为标准化防崩模板，支持成片后毫秒级局部改字
-          </span>
-        </div>
+      {/* 1. 标准动效 Bento 标本选框 */}
+      <section className="mt-7 grid gap-4 sm:grid-cols-3">
+        {templates.map((tpl, idx) => {
+          const selected = tpl.id === templateId;
+          const indexCode = String(idx + 1).padStart(2, "0");
+          return (
+            <button
+              key={tpl.id}
+              type="button"
+              onClick={() => {
+                setTemplateId(tpl.id);
+                setAccentColor(tpl.defaultAccent);
+                if (!scriptText.trim()) {
+                  setScriptText(tpl.sampleScript);
+                }
+              }}
+              className={`mc-card mc-card-hover group cursor-pointer rounded-[22px] p-3 text-left ${
+                selected ? "ring-2 ring-[var(--mc-ink)]" : ""
+              }`}
+            >
+              <PresetStagePreview
+                templateId={tpl.id}
+                accentColor={selected ? accentColor : tpl.defaultAccent}
+              />
 
-        <div className="mt-3 grid gap-3 sm:grid-cols-3">
-          {templates.map((tpl) => {
-            const selected = tpl.id === templateId;
-            return (
-              <button
-                key={tpl.id}
-                type="button"
-                onClick={() => {
-                  setTemplateId(tpl.id);
-                  setAccentColor(tpl.defaultAccent);
-                  if (!scriptText.trim()) {
-                    setScriptText(tpl.sampleScript);
-                  }
-                }}
-                className={`flex cursor-pointer flex-col justify-between rounded-2xl border p-4 text-left transition ${
-                  selected
-                    ? "border-[var(--mc-ink)] bg-[var(--mc-surface)] ring-2 ring-[var(--mc-accent)]"
-                    : "border-[var(--mc-border)] bg-[var(--mc-surface)] hover:border-[var(--mc-ink-muted)]"
-                }`}
-              >
-                <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="rounded-full bg-[var(--mc-surface-muted)] px-2.5 py-0.5 text-[10px] font-semibold">
-                      {tpl.category}
-                    </span>
-                    <span className="font-mono text-[10px] text-[var(--mc-ink-muted)]">
-                      {tpl.aspectRatio} · {tpl.fps}fps
-                    </span>
-                  </div>
-                  <div className="mt-2 text-sm font-bold">{tpl.name}</div>
-                  <p className="mt-1 text-xs leading-relaxed text-[var(--mc-ink-muted)]">
-                    {tpl.description}
-                  </p>
-                </div>
-                <div className="mt-3 flex items-center justify-between border-t border-[var(--mc-border)] pt-2.5 text-[11px]">
-                  <span className="inline-flex items-center gap-1.5 font-mono text-[var(--mc-ink-muted)]">
-                    <span
-                      className="h-3 w-3 rounded-full"
-                      style={{ backgroundColor: tpl.defaultAccent }}
-                    />
-                    默认高光色
-                  </span>
-                  <span
-                    className={`font-semibold ${
-                      selected ? "text-[var(--mc-ink)]" : "text-[var(--mc-ink-muted)]"
-                    }`}
-                  >
-                    {selected ? "✓ 已选中" : "点击选用"}
+              <div className="mt-3 flex items-center justify-between gap-2 px-1">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="mc-index-badge shrink-0">{indexCode}</span>
+                  <span className="truncate text-[14px] font-bold tracking-tight">
+                    {tpl.name}
                   </span>
                 </div>
-              </button>
-            );
-          })}
-        </div>
+                {selected && (
+                  <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--mc-signal)]" />
+                )}
+              </div>
+
+              <div className="mt-1 flex items-center justify-between px-1 text-[11px] text-[var(--mc-ink-muted)]">
+                <span>{tpl.category}</span>
+                <span className="font-mono tabular-nums">{tpl.aspectRatio}</span>
+              </div>
+            </button>
+          );
+        })}
       </section>
 
-      {/* 步骤 2 & 3：口播文本/参考图对话框 + 快速/SVIP/极速 档位与生成 */}
+      {/* 2. 极简创作输入盒 + 三档通道 */}
       <form
         onSubmit={handleGenerate}
-        className="mt-6 rounded-3xl border border-[var(--mc-border)] bg-[var(--mc-surface)] p-5 shadow-xs"
+        className="mc-card mt-5 rounded-[24px] p-4 sm:p-5"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-bold">
-            2. 导入口播文本与参考图片（支持 SRT 字幕或纯口播稿）
-          </h2>
+        <div className="relative rounded-[18px] bg-[var(--mc-surface-muted)] p-3.5">
+          <textarea
+            rows={3}
+            value={scriptText}
+            onChange={(e) => setScriptText(e.target.value)}
+            placeholder="输入口播文案或 SRT 字幕…"
+            className="w-full resize-none bg-transparent pr-14 text-sm leading-relaxed text-[var(--mc-ink)] placeholder:text-[var(--mc-ink-muted)] focus:outline-none"
+          />
+
           {currentTpl && (
             <button
               type="button"
               onClick={() => setScriptText(currentTpl.sampleScript)}
-              className="cursor-pointer text-xs font-medium text-[var(--mc-ink-muted)] underline hover:text-[var(--mc-ink)]"
+              className="absolute right-3 top-3 cursor-pointer rounded-lg bg-[var(--mc-surface)] px-2 py-1 text-[11px] font-medium text-[var(--mc-ink-muted)] transition hover:text-[var(--mc-ink)]"
             >
-              填入「{currentTpl.name}」示例口播
+              示例
             </button>
           )}
-        </div>
 
-        <div className="mt-3 rounded-2xl border border-[var(--mc-border)] bg-[var(--mc-bg)] p-3">
-          <textarea
-            rows={4}
-            value={scriptText}
-            onChange={(e) => setScriptText(e.target.value)}
-            placeholder="在这里输入或粘贴你的口播文案、金句要点或 SRT 字幕，系统会自动拆解分镜与节奏…"
-            className="w-full resize-none bg-transparent text-sm leading-relaxed text-[var(--mc-ink)] placeholder:text-[var(--mc-ink-muted)] focus:outline-none"
-          />
-
-          {/* 对话框底部工具条：参考图上传 + 高光色 + 字数 */}
-          <div className="mt-2 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--mc-border)] pt-2.5 text-xs">
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 pt-2">
             <div className="flex flex-wrap items-center gap-2">
               <input
                 ref={fileInputRef}
@@ -508,56 +482,61 @@ export default function WorkbenchPage() {
                 type="button"
                 disabled={uploading}
                 onClick={() => fileInputRef.current?.click()}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[var(--mc-border)] bg-[var(--mc-surface)] px-3 py-1 font-medium hover:border-[var(--mc-ink)]"
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[var(--mc-surface)] px-3 py-1.5 text-xs font-medium text-[var(--mc-ink)] transition hover:opacity-80"
               >
                 {uploading ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
                   <ImagePlus className="h-3.5 w-3.5" />
                 )}
-                {refImageUrl ? "更换参考图" : "导入参考图片"}
+                参考图
               </button>
 
               {refImageUrl && (
-                <div className="inline-flex items-center gap-1.5 rounded-full border border-[var(--mc-border)] bg-[var(--mc-surface)] py-0.5 pl-1 pr-2">
+                <div className="inline-flex items-center gap-1.5 rounded-full bg-[var(--mc-surface)] py-0.5 pl-1 pr-2 text-[11px]">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src={refImageUrl}
                     alt="参考图"
                     className="h-5 w-5 rounded-full object-cover"
                   />
-                  <span className="text-[11px]">已附参考图</span>
                   <button
                     type="button"
                     onClick={() => setRefImageUrl(null)}
-                    aria-label="移除参考图"
-                    className="cursor-pointer text-[var(--mc-ink-muted)] hover:text-rose-600"
+                    aria-label="移除"
+                    className="cursor-pointer text-[var(--mc-ink-muted)] hover:text-rose-500"
                   >
                     <X className="h-3 w-3" />
                   </button>
                 </div>
               )}
 
-              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[var(--mc-border)] bg-[var(--mc-surface)] px-3 py-1 font-mono text-[11px]">
-                <span>主题色</span>
+              <label
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[var(--mc-surface)] px-2.5 py-1.5 text-xs text-[var(--mc-ink-muted)]"
+                title="主题色"
+              >
+                <span
+                  className="h-3.5 w-3.5 rounded-full border border-black/10"
+                  style={{ backgroundColor: accentColor }}
+                />
                 <input
                   type="color"
                   value={accentColor}
                   onChange={(e) => setAccentColor(e.target.value)}
-                  className="h-4 w-4 cursor-pointer border-0 bg-transparent"
+                  className="sr-only"
                 />
               </label>
             </div>
 
-            <span className="font-mono text-[11px] text-[var(--mc-ink-muted)]">
-              {scriptText.length} 字
+            <span className="font-mono text-[11px] text-[var(--mc-ink-muted)] tabular-nums">
+              {scriptText.length}
             </span>
           </div>
         </div>
 
-        {/* 三档速度与会员拦截选择器 */}
-        <div className="mt-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div className="grid flex-1 gap-2 sm:grid-cols-3">
+        {/* 通道选择 + 生成按钮 */}
+        <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="inline-grid grid-cols-3 gap-1.5 rounded-2xl bg-[var(--mc-surface-muted)] p-1">
             {tiers.map((tier) => {
               const selected = speedTier === tier.id;
               const locked =
@@ -567,39 +546,22 @@ export default function WorkbenchPage() {
                   key={tier.id}
                   type="button"
                   onClick={() => setSpeedTier(tier.id)}
-                  className={`flex cursor-pointer items-center justify-between rounded-2xl border px-3.5 py-2.5 text-left transition ${
+                  className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition ${
                     selected
-                      ? "border-[var(--mc-ink)] bg-[var(--mc-surface-muted)] ring-2 ring-[var(--mc-accent)]"
-                      : "border-[var(--mc-border)] bg-[var(--mc-bg)] hover:border-[var(--mc-ink-muted)]"
+                      ? "bg-[var(--mc-surface)] text-[var(--mc-ink)] shadow-xs"
+                      : "text-[var(--mc-ink-muted)] hover:text-[var(--mc-ink)]"
                   }`}
                 >
-                  <div>
-                    <div className="flex items-center gap-1.5 text-xs font-bold">
-                      {tier.id === "turbo" ? (
-                        <Zap className="h-3.5 w-3.5 text-amber-500" />
-                      ) : tier.id === "svip" ? (
-                        <Crown className="h-3.5 w-3.5 text-amber-500" />
-                      ) : (
-                        <Sparkles className="h-3.5 w-3.5" />
-                      )}
-                      <span>{tier.label}</span>
-                      {locked && (
-                        <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-500/15 px-1.5 py-0.2 text-[9px] font-bold text-amber-600">
-                          <Lock className="h-2.5 w-2.5" />
-                          SVIP
-                        </span>
-                      )}
-                    </div>
-                    <div className="mt-0.5 text-[10px] text-[var(--mc-ink-muted)]">
-                      {tier.resolution}
-                    </div>
-                  </div>
-                  <div className="text-right font-mono text-xs font-extrabold">
+                  {tier.id === "turbo" ? (
+                    <Zap className="h-3 w-3 text-amber-500" />
+                  ) : tier.id === "svip" ? (
+                    <Crown className="h-3 w-3 text-amber-500" />
+                  ) : null}
+                  <span>{tier.label}</span>
+                  <span className="font-mono text-[11px] opacity-65 tabular-nums">
                     {tier.credits}
-                    <span className="ml-0.5 text-[10px] font-normal text-[var(--mc-ink-muted)]">
-                      分
-                    </span>
-                  </div>
+                  </span>
+                  {locked && <Lock className="h-2.5 w-2.5 text-amber-500" />}
                 </button>
               );
             })}
@@ -608,103 +570,79 @@ export default function WorkbenchPage() {
           <button
             type="submit"
             disabled={submitting}
-            className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-full bg-[var(--mc-accent)] px-7 py-3 text-xs font-extrabold text-[var(--mc-accent-ink)] shadow-sm transition hover:opacity-90 disabled:opacity-50 lg:min-w-[190px]"
+            className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-full bg-[var(--mc-ink)] px-7 py-2.5 text-xs font-bold text-[var(--mc-surface)] transition hover:opacity-90 disabled:opacity-50"
           >
             {submitting ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
             ) : (
-              <Wand2 className="h-4 w-4" />
+              <Wand2 className="h-3.5 w-3.5" />
             )}
-            开始异步生成（{currentTier?.credits ?? 5} 积分）
+            生成 · {currentTier?.credits ?? 5} 分
           </button>
         </div>
       </form>
 
-      {/* 下方实时制作队列与成片列表（等待中 / 制作中 / 制作成功） */}
+      {/* 3. 清爽异步任务队列 */}
       <section className="mt-8">
-        <div className="flex items-center justify-between">
-          <h2 className="text-base font-bold">
-            我的生成任务队列（{jobs.length}）
-          </h2>
-          <span className="text-xs text-[var(--mc-ink-muted)]">
-            制作成功后可随时在线观看、局部修改文字并导出视频
-          </span>
+        <div className="flex items-center gap-2">
+          <h2 className="text-sm font-bold">任务队列</h2>
+          <span className="mc-index-badge">{String(jobs.length).padStart(2, "0")}</span>
         </div>
 
-        {!user ? (
-          <div className="mt-4 rounded-3xl border border-dashed border-[var(--mc-border)] bg-[var(--mc-surface)] py-12 text-center text-xs text-[var(--mc-ink-muted)]">
-            登录后即可发起异步动效生成并查看历史成片。
-          </div>
-        ) : jobs.length === 0 ? (
-          <div className="mt-4 rounded-3xl border border-dashed border-[var(--mc-border)] bg-[var(--mc-surface)] py-12 text-center text-xs text-[var(--mc-ink-muted)]">
-            还没有生成记录，点击上方「开始异步生成」试一试吧。
+        {!user || jobs.length === 0 ? (
+          <div className="mc-card mt-3 rounded-[22px] py-10 text-center text-xs text-[var(--mc-ink-muted)]">
+            {!user ? "登录后发起生成" : "暂无任务"}
           </div>
         ) : (
-          <div className="mt-4 space-y-3">
+          <div className="mt-3 space-y-2.5">
             {jobs.map((job) => {
-              const sm = STATUS_BADGE[job.status] ?? {
+              const sm = STATUS_META[job.status] ?? {
                 label: job.status,
-                cls: "bg-[var(--mc-surface-muted)]",
+                dot: "bg-zinc-400",
               };
               const isWorking =
                 job.status === "queued" || job.status === "processing";
               return (
                 <div
                   key={job.id}
-                  className="rounded-2xl border border-[var(--mc-border)] bg-[var(--mc-surface)] p-4 transition hover:border-[var(--mc-ink-muted)]"
+                  className="mc-card rounded-[20px] px-4 py-3.5"
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono text-xs font-bold">
-                          #{job.id}
-                        </span>
-                        <span className="text-sm font-bold">
-                          {job.template_name}
-                        </span>
-                        <span
-                          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${sm.cls}`}
-                        >
-                          {isWorking && (
-                            <Loader2 className="h-3 w-3 animate-spin" />
-                          )}
-                          {sm.label}
-                          {job.status === "queued" && job.queue_position > 0
-                            ? `（排第 ${job.queue_position} 位）`
-                            : ""}
-                        </span>
-                        <span className="rounded-full bg-[var(--mc-surface-muted)] px-2 py-0.5 font-mono text-[10px]">
-                          {TIER_LABELS[job.speed_tier]}通道 · -{job.credits_cost} 积分
-                        </span>
-                      </div>
-
-                      <p className="line-clamp-1 text-xs text-[var(--mc-ink-muted)]">
-                        {job.script_text}
-                      </p>
-
-                      <div className="flex flex-wrap items-center gap-3 font-mono text-[10px] text-[var(--mc-ink-muted)]">
-                        <span className="inline-flex items-center gap-1">
-                          <Clock className="h-3 w-3" />
-                          {new Date(job.created_at).toLocaleString("zh-CN", {
-                            hour12: false,
-                          })}
-                        </span>
-                        <span>{job.stage_label}</span>
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="flex min-w-0 flex-1 items-center gap-3">
+                      <span className="mc-index-badge shrink-0">
+                        {String(job.id).padStart(2, "0")}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-bold">
+                            {job.template_name}
+                          </span>
+                          <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--mc-surface-muted)] px-2.5 py-0.5 text-[11px] font-medium">
+                            <span className={`h-1.5 w-1.5 rounded-full ${sm.dot}`} />
+                            {sm.label}
+                          </span>
+                          <span className="font-mono text-[11px] text-[var(--mc-ink-muted)]">
+                            {TIER_LABELS[job.speed_tier]} · -{job.credits_cost}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 line-clamp-1 text-xs text-[var(--mc-ink-muted)]">
+                          {job.script_text}
+                        </p>
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex shrink-0 items-center gap-2">
                       {job.status === "completed" && job.scene_spec ? (
                         <button
                           type="button"
                           onClick={() => openPlayerModal(job)}
-                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[var(--mc-ink)] px-4 py-2 text-xs font-bold text-[var(--mc-surface)] hover:opacity-90"
+                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[var(--mc-ink)] px-4 py-1.5 text-xs font-semibold text-[var(--mc-surface)] transition hover:opacity-90"
                         >
-                          <Play className="h-3.5 w-3.5 text-[var(--mc-accent)]" />
-                          在线观看 & 局部改字
+                          <Play className="h-3 w-3 fill-current" />
+                          观看 · 改字
                         </button>
                       ) : isWorking ? (
-                        <span className="font-mono text-xs font-bold">
+                        <span className="font-mono text-xs font-bold tabular-nums">
                           {job.progress_percent}%
                         </span>
                       ) : null}
@@ -712,10 +650,12 @@ export default function WorkbenchPage() {
                   </div>
 
                   {isWorking && (
-                    <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-[var(--mc-border)]">
+                    <div className="mt-2.5 h-1 w-full overflow-hidden rounded-full bg-[var(--mc-surface-muted)]">
                       <div
-                        className="h-full rounded-full bg-[var(--mc-accent)] transition-all duration-300"
-                        style={{ width: `${Math.max(8, job.progress_percent)}%` }}
+                        className="h-full rounded-full bg-[var(--mc-ink)] transition-all duration-300"
+                        style={{
+                          width: `${Math.max(8, job.progress_percent)}%`,
+                        }}
                       />
                     </div>
                   )}
@@ -726,48 +666,44 @@ export default function WorkbenchPage() {
         )}
       </section>
 
-      {/* 在线观看 + 局部修改文字工作弹窗 */}
+      {/* 在线预览 + 局部改字弹窗 */}
       {viewingJob && editingSpec && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
           role="dialog"
           aria-modal="true"
-          aria-label="在线观看与局部修改文字"
+          aria-label="在线预览与改字"
           onClick={() => setViewingJob(null)}
         >
           <div
-            className="flex max-h-[92vh] w-full max-w-[1120px] flex-col overflow-hidden rounded-3xl border border-[var(--mc-border)] bg-[var(--mc-surface)] text-[var(--mc-ink)] shadow-2xl"
+            className="mc-card flex max-h-[92vh] w-full max-w-[1080px] flex-col overflow-hidden rounded-[26px] text-[var(--mc-ink)] shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            {/* 头部 */}
-            <div className="flex items-center justify-between border-b border-[var(--mc-border)] px-6 py-4">
-              <div>
-                <h3 className="text-base font-extrabold">
-                  在线预览 & 局部改字 · 任务 #{viewingJob.id}（
-                  {editingSpec.templateName}）
-                </h3>
-                <p className="text-[11px] text-[var(--mc-ink-muted)]">
-                  直接修改右侧任意一幕文字，左侧画布毫秒级实时更新，保存不重扣积分
-                </p>
+            <div className="flex items-center justify-between border-b border-[var(--mc-border)]/70 px-6 py-4">
+              <div className="flex items-center gap-2.5">
+                <span className="mc-index-badge">
+                  {String(viewingJob.id).padStart(2, "0")}
+                </span>
+                <h3 className="text-sm font-bold">{editingSpec.templateName}</h3>
               </div>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   disabled={savingSpec}
                   onClick={() => void handleSaveEditedSpec()}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[var(--mc-accent)] px-4 py-1.5 text-xs font-bold text-[var(--mc-accent-ink)] disabled:opacity-50"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[var(--mc-ink)] px-4 py-1.5 text-xs font-semibold text-[var(--mc-surface)] disabled:opacity-50"
                 >
                   {savingSpec ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
                   ) : (
                     <Save className="h-3.5 w-3.5" />
                   )}
-                  保存文字修改
+                  保存
                 </button>
                 <button
                   type="button"
                   onClick={() => setViewingJob(null)}
-                  aria-label="关闭播放器"
+                  aria-label="关闭"
                   className="cursor-pointer rounded-full p-1.5 text-[var(--mc-ink-muted)] hover:bg-[var(--mc-surface-muted)]"
                 >
                   <X className="h-4 w-4" />
@@ -775,7 +711,6 @@ export default function WorkbenchPage() {
               </div>
             </div>
 
-            {/* 主体两栏：左实时播放器，右分镜局部改字 */}
             <div className="grid flex-1 gap-6 overflow-y-auto p-6 lg:grid-cols-12">
               <div className="lg:col-span-7">
                 <MotionCanvasPlayer
@@ -786,12 +721,14 @@ export default function WorkbenchPage() {
 
               <div className="space-y-3 lg:col-span-5">
                 <div className="flex items-center justify-between">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-bold">
-                    <Edit3 className="h-3.5 w-3.5" />
-                    分镜局部文字编辑（共 {editingSpec.scenes.length} 幕）
+                  <span className="text-xs font-bold">
+                    分镜（{editingSpec.scenes.length}）
                   </span>
-                  <label className="inline-flex items-center gap-1.5 font-mono text-[11px]">
-                    高光色
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 font-mono text-[11px] text-[var(--mc-ink-muted)]">
+                    <span
+                      className="h-3.5 w-3.5 rounded-full border border-black/10"
+                      style={{ backgroundColor: editingSpec.accentColor }}
+                    />
                     <input
                       type="color"
                       value={editingSpec.accentColor}
@@ -801,104 +738,78 @@ export default function WorkbenchPage() {
                           accentColor: e.target.value,
                         })
                       }
-                      className="h-4 w-4 cursor-pointer border-0 bg-transparent"
+                      className="sr-only"
                     />
                   </label>
                 </div>
 
-                <div className="max-h-[430px] space-y-3 overflow-y-auto pr-1">
-                  {editingSpec.scenes.map((scene, idx) => (
-                    <div
-                      key={scene.id}
-                      onClick={() => setActiveSceneIdx(idx)}
-                      className={`space-y-2 rounded-2xl border p-3.5 text-xs transition ${
-                        activeSceneIdx === idx
-                          ? "border-[var(--mc-ink)] bg-[var(--mc-surface-muted)]"
-                          : "border-[var(--mc-border)] bg-[var(--mc-bg)]"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="font-mono font-bold">
-                          第 {idx + 1} 幕 ({scene.startSec.toFixed(1)}s ~{" "}
-                          {(scene.startSec + scene.durationSec).toFixed(1)}s)
-                        </span>
-                        <span className="text-[10px] text-[var(--mc-ink-muted)]">
-                          点击定格到本幕
-                        </span>
-                      </div>
+                {editingSpec.scenes.map((scene, idx) => (
+                  <div
+                    key={scene.id}
+                    onClick={() => setActiveSceneIdx(idx)}
+                    className={`space-y-2 rounded-2xl border p-3 transition ${
+                      activeSceneIdx === idx
+                        ? "border-[var(--mc-ink)] bg-[var(--mc-surface-muted)]"
+                        : "border-[var(--mc-border)] bg-[var(--mc-surface)]"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="mc-index-badge">
+                        {String(idx + 1).padStart(2, "0")}
+                      </span>
+                      <span className="font-mono text-[10px] text-[var(--mc-ink-muted)] tabular-nums">
+                        {scene.durationSec}s
+                      </span>
+                    </div>
 
-                      <div className="grid grid-cols-2 gap-2">
-                        <div>
-                          <label className="mb-0.5 block text-[10px] text-[var(--mc-ink-muted)]">
-                            角标 / Kicker
-                          </label>
-                          <input
-                            type="text"
-                            value={scene.kicker}
-                            onChange={(e) =>
-                              updateSceneField(idx, "kicker", e.target.value)
-                            }
-                            className="w-full rounded-lg border border-[var(--mc-border)] bg-[var(--mc-surface)] px-2.5 py-1 text-xs"
-                          />
-                        </div>
-                        {editingSpec.templateId === "data-pulse" && (
-                          <div>
-                            <label className="mb-0.5 block text-[10px] text-[var(--mc-ink-muted)]">
-                              展示数值
-                            </label>
-                            <input
-                              type="text"
-                              value={scene.metricValue}
-                              onChange={(e) =>
-                                updateSceneField(
-                                  idx,
-                                  "metricValue",
-                                  e.target.value
-                                )
-                              }
-                              className="w-full rounded-lg border border-[var(--mc-border)] bg-[var(--mc-surface)] px-2.5 py-1 font-mono text-xs"
-                            />
-                          </div>
-                        )}
-                      </div>
-
-                      <div>
-                        <label className="mb-0.5 block text-[10px] text-[var(--mc-ink-muted)]">
-                          主标题（大字）
-                        </label>
+                    <div className="grid gap-1.5">
+                      <input
+                        type="text"
+                        value={scene.kicker}
+                        onChange={(e) =>
+                          updateSceneField(idx, "kicker", e.target.value)
+                        }
+                        placeholder="角标"
+                        className="w-full rounded-xl border border-[var(--mc-border)] bg-[var(--mc-surface)] px-2.5 py-1.5 text-xs focus:border-[var(--mc-ink)] focus:outline-none"
+                      />
+                      <input
+                        type="text"
+                        value={scene.headline}
+                        onChange={(e) =>
+                          updateSceneField(idx, "headline", e.target.value)
+                        }
+                        placeholder="主标题"
+                        className="w-full rounded-xl border border-[var(--mc-border)] bg-[var(--mc-surface)] px-2.5 py-1.5 text-xs font-semibold focus:border-[var(--mc-ink)] focus:outline-none"
+                      />
+                      <input
+                        type="text"
+                        value={scene.subtitle}
+                        onChange={(e) =>
+                          updateSceneField(idx, "subtitle", e.target.value)
+                        }
+                        placeholder="副文案"
+                        className="w-full rounded-xl border border-[var(--mc-border)] bg-[var(--mc-surface)] px-2.5 py-1.5 text-xs focus:border-[var(--mc-ink)] focus:outline-none"
+                      />
+                      {editingSpec.templateId === "data-pulse" && (
                         <input
                           type="text"
-                          value={scene.headline}
+                          value={scene.metricValue ?? ""}
                           onChange={(e) =>
-                            updateSceneField(idx, "headline", e.target.value)
+                            updateSceneField(idx, "metricValue", e.target.value)
                           }
-                          className="w-full rounded-lg border border-[var(--mc-border)] bg-[var(--mc-surface)] px-2.5 py-1.5 text-xs font-semibold"
+                          placeholder="数值"
+                          className="w-full rounded-xl border border-[var(--mc-border)] bg-[var(--mc-surface)] px-2.5 py-1.5 font-mono text-xs focus:border-[var(--mc-ink)] focus:outline-none"
                         />
-                      </div>
-
-                      <div>
-                        <label className="mb-0.5 block text-[10px] text-[var(--mc-ink-muted)]">
-                          副标题 / 说明文案
-                        </label>
-                        <textarea
-                          rows={2}
-                          value={scene.subtitle}
-                          onChange={(e) =>
-                            updateSceneField(idx, "subtitle", e.target.value)
-                          }
-                          className="w-full rounded-lg border border-[var(--mc-border)] bg-[var(--mc-surface)] px-2.5 py-1.5 text-xs"
-                        />
-                      </div>
+                      )}
                     </div>
-                  ))}
-                </div>
+                  </div>
+                ))}
               </div>
             </div>
           </div>
         </div>
       )}
 
-      {/* 会员拦截 / 积分不足 / 并发限流弹窗 */}
       <MembershipGateModal
         reason={gateReason}
         onClose={() => setGateReason(null)}

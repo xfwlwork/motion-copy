@@ -16,7 +16,6 @@ import {
   LogOut,
   Menu,
   Palette,
-  Shield,
   Sparkles,
   User as UserIcon,
   Users,
@@ -32,8 +31,8 @@ const SIDEBAR_KEY = "motioncopy_sidebar_collapsed_v1";
 
 const MAIN_NAV = [
   { href: "/", label: "首页", icon: Home, matchExact: true },
-  { href: "/plaza", label: "广场", icon: Compass, matchExact: false },
   { href: "/workbench", label: "工作台", icon: Wand2, matchExact: false },
+  { href: "/plaza", label: "广场", icon: Compass, matchExact: false },
   { href: "/studio", label: "制作", icon: Sparkles, matchExact: false },
   { href: "/me", label: "我的", icon: UserIcon, matchExact: false },
 ];
@@ -41,29 +40,23 @@ const MAIN_NAV = [
 const ADMIN_NAV = [
   {
     href: "/admin/templates",
-    label: "内容审核编辑",
+    label: "审核",
     icon: FileCheck2,
     permission: "templates:review",
   },
   {
     href: "/admin/users",
-    label: "用户管理",
+    label: "用户",
     icon: Users,
     permission: "users:manage",
   },
   {
     href: "/admin/crawler",
-    label: "采集管理",
+    label: "采集",
     icon: Bot,
     permission: "crawler:manage",
   },
 ];
-
-const ROLE_LABELS: Record<string, string> = {
-  admin: "管理员",
-  editor: "审核员",
-  user: "创作者",
-};
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -120,26 +113,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     const compact = !isMobile && collapsed;
     return (
       <div className="flex h-full flex-col justify-between bg-[var(--mc-sidebar)] text-[var(--mc-ink)]">
-        {/* 顶部品牌 + 折叠按钮 */}
         <div>
+          {/* 极简品牌头 */}
           <div
-            className={`flex h-16 items-center border-b border-[var(--mc-border)] ${
-              compact ? "justify-center px-2" : "justify-between px-4"
+            className={`flex h-16 items-center ${
+              compact ? "justify-center px-2" : "justify-between px-5"
             }`}
           >
             <Link href="/" className="flex items-center gap-2.5 overflow-hidden">
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--mc-ink)] text-sm font-black tracking-tighter text-[var(--mc-accent)]">
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--mc-ink)] font-mono text-xs font-black text-[var(--mc-surface)]">
                 M
               </span>
               {!compact && (
-                <div className="truncate">
-                  <div className="text-base font-extrabold leading-none tracking-tight">
-                    motion<span className="font-normal text-[var(--mc-ink-muted)]">copy</span>
-                  </div>
-                  <div className="mt-0.5 font-mono text-[9px] text-[var(--mc-ink-muted)]">
-                    VIBE MOTION STUDIO
-                  </div>
-                </div>
+                <span className="truncate text-[15px] font-bold tracking-tight">
+                  MotionCopy
+                </span>
               )}
             </Link>
 
@@ -147,7 +135,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <button
                 type="button"
                 onClick={() => setMobileOpen(false)}
-                aria-label="关闭侧边导航"
+                aria-label="关闭导航"
                 className="cursor-pointer rounded-lg p-1.5 text-[var(--mc-ink-muted)] hover:bg-[var(--mc-surface-muted)]"
               >
                 <X className="h-4 w-4" />
@@ -156,8 +144,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <button
                 type="button"
                 onClick={toggleCollapsed}
-                aria-label="收起左侧抽屉"
-                title="收起导航栏"
+                aria-label="收起侧栏"
                 className="cursor-pointer rounded-lg p-1.5 text-[var(--mc-ink-muted)] transition hover:bg-[var(--mc-surface-muted)] hover:text-[var(--mc-ink)]"
               >
                 <ChevronLeft className="h-4 w-4" />
@@ -166,12 +153,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
 
           {compact && (
-            <div className="flex justify-center pt-2">
+            <div className="flex justify-center pb-2">
               <button
                 type="button"
                 onClick={toggleCollapsed}
-                aria-label="展开左侧抽屉"
-                title="展开导航栏"
+                aria-label="展开侧栏"
                 className="cursor-pointer rounded-lg p-1.5 text-[var(--mc-ink-muted)] transition hover:bg-[var(--mc-surface-muted)] hover:text-[var(--mc-ink)]"
               >
                 <ChevronRight className="h-4 w-4" />
@@ -179,47 +165,34 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
           )}
 
-          {/* 主工作区导航：首页 / 广场 / 制作 / 我的 */}
-          <div className="px-2.5 py-4">
-            {!compact && (
-              <div className="mb-2 px-2.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--mc-ink-muted)]">
-                工作空间
-              </div>
-            )}
-            <nav className="space-y-1">
-              {MAIN_NAV.map((item) => {
-                const Icon = item.icon;
-                const active = isActive(item.href, item.matchExact);
-                return (
-                  <Link
-                    key={item.href}
-                    href={item.href}
-                    title={compact ? item.label : undefined}
-                    className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-xs font-semibold transition ${
-                      compact ? "justify-center px-0" : ""
-                    } ${
-                      active
-                        ? "bg-[var(--mc-accent)] text-[var(--mc-accent-ink)] shadow-xs"
-                        : "text-[var(--mc-ink-muted)] hover:bg-[var(--mc-surface-muted)] hover:text-[var(--mc-ink)]"
-                    }`}
-                  >
-                    <Icon className="h-4 w-4 shrink-0" />
-                    {!compact && <span>{item.label}</span>}
-                  </Link>
-                );
-              })}
-            </nav>
-          </div>
+          {/* 主导航 */}
+          <nav className="space-y-1 px-3 py-2">
+            {MAIN_NAV.map((item) => {
+              const Icon = item.icon;
+              const active = isActive(item.href, item.matchExact);
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  title={compact ? item.label : undefined}
+                  className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-[13px] font-medium transition ${
+                    compact ? "justify-center px-0" : ""
+                  } ${
+                    active
+                      ? "bg-[var(--mc-accent)] font-semibold text-[var(--mc-accent-ink)]"
+                      : "text-[var(--mc-ink-muted)] hover:bg-[var(--mc-surface-muted)] hover:text-[var(--mc-ink)]"
+                  }`}
+                >
+                  <Icon className="h-4 w-4 shrink-0" />
+                  {!compact && <span>{item.label}</span>}
+                </Link>
+              );
+            })}
+          </nav>
 
-          {/* 权限控制区：仅具备后台权限的账号动态展示 */}
+          {/* 后台导航（按 RBAC 权限显示） */}
           {hasAnyAdminPermission && visibleAdminNav.length > 0 && (
-            <div className="border-t border-[var(--mc-border)] px-2.5 py-4">
-              {!compact && (
-                <div className="mb-2 flex items-center gap-1.5 px-2.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--mc-ink-muted)]">
-                  <Shield className="h-3 w-3" />
-                  后台管理
-                </div>
-              )}
+            <div className="mx-3 mt-3 border-t border-[var(--mc-border)]/70 pt-3">
               <nav className="space-y-1">
                 {visibleAdminNav.map((item) => {
                   const Icon = item.icon;
@@ -229,11 +202,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       key={item.href}
                       href={item.href}
                       title={compact ? item.label : undefined}
-                      className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-xs font-semibold transition ${
+                      className={`flex items-center gap-3 rounded-xl px-3 py-2 text-[13px] font-medium transition ${
                         compact ? "justify-center px-0" : ""
                       } ${
                         active
-                          ? "bg-[var(--mc-ink)] text-[var(--mc-surface)]"
+                          ? "bg-[var(--mc-surface-muted)] font-semibold text-[var(--mc-ink)]"
                           : "text-[var(--mc-ink-muted)] hover:bg-[var(--mc-surface-muted)] hover:text-[var(--mc-ink)]"
                       }`}
                     >
@@ -247,23 +220,23 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           )}
         </div>
 
-        {/* 底部操作：主题配色 + 登录/账号信息 */}
-        <div className="space-y-2 border-t border-[var(--mc-border)] p-2.5">
+        {/* 底部主题 + 账号 */}
+        <div className="space-y-2 border-t border-[var(--mc-border)]/70 p-3">
           <button
             type="button"
             onClick={() => setThemeOpen(true)}
-            title={compact ? `主题配色：${preset.name}` : undefined}
-            className={`flex w-full cursor-pointer items-center gap-2.5 rounded-xl border border-[var(--mc-border)] bg-[var(--mc-surface)] px-3 py-2 text-xs font-medium text-[var(--mc-ink)] transition hover:border-[var(--mc-ink)] ${
+            title={compact ? preset.name : undefined}
+            className={`flex w-full cursor-pointer items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-[var(--mc-ink-muted)] transition hover:bg-[var(--mc-surface-muted)] hover:text-[var(--mc-ink)] ${
               compact ? "justify-center px-0" : "justify-between"
             }`}
           >
-            <span className="flex items-center gap-2">
-              <Palette className="h-4 w-4 shrink-0 text-[var(--mc-ink-muted)]" />
-              {!compact && <span>主题：{preset.name}</span>}
+            <span className="flex items-center gap-2.5">
+              <Palette className="h-4 w-4 shrink-0" />
+              {!compact && <span>{preset.name}</span>}
             </span>
             {!compact && (
               <span
-                className="h-3.5 w-3.5 rounded-full border border-black/15"
+                className="h-3 w-3 rounded-full border border-black/15"
                 style={{ backgroundColor: "var(--mc-accent)" }}
               />
             )}
@@ -271,33 +244,29 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
           {user ? (
             <div
-              className={`flex items-center gap-2 rounded-xl border border-[var(--mc-border)] bg-[var(--mc-surface)] p-2 ${
+              className={`flex items-center gap-2 rounded-xl bg-[var(--mc-surface-muted)] p-2 ${
                 compact ? "flex-col justify-center" : "justify-between"
               }`}
             >
               <Link
                 href="/me"
                 className="flex min-w-0 items-center gap-2"
-                title={compact ? `${user.username} (${ROLE_LABELS[user.role]})` : undefined}
+                title={compact ? user.username : undefined}
               >
-                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--mc-accent)] text-xs font-bold text-[var(--mc-accent-ink)]">
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--mc-ink)] text-xs font-bold text-[var(--mc-surface)]">
                   {user.username[0]?.toUpperCase() ?? "U"}
                 </span>
                 {!compact && (
                   <div className="min-w-0">
-                    <div className="flex items-center gap-1 truncate text-xs font-bold">
+                    <div className="flex items-center gap-1 truncate text-xs font-semibold">
                       <span className="truncate">{user.username}</span>
                       {user.membership_tier === "svip" && (
                         <Crown className="h-3 w-3 shrink-0 text-amber-500" />
                       )}
                     </div>
-                    <div className="flex items-center gap-1.5 text-[10px] text-[var(--mc-ink-muted)]">
-                      <span>{ROLE_LABELS[user.role] ?? user.role}</span>
-                      <span>·</span>
-                      <span className="inline-flex items-center gap-0.5 font-mono">
-                        <Coins className="h-2.5 w-2.5 text-amber-500" />
-                        {user.credits}
-                      </span>
+                    <div className="flex items-center gap-1 font-mono text-[10px] text-[var(--mc-ink-muted)]">
+                      <Coins className="h-2.5 w-2.5 text-amber-500" />
+                      {user.credits}
                     </div>
                   </div>
                 )}
@@ -306,8 +275,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 type="button"
                 onClick={logout}
                 aria-label="退出登录"
-                title="退出登录"
-                className="cursor-pointer rounded-lg p-1.5 text-[var(--mc-ink-muted)] transition hover:bg-[var(--mc-surface-muted)] hover:text-[var(--mc-ink)]"
+                className="cursor-pointer rounded-lg p-1.5 text-[var(--mc-ink-muted)] transition hover:text-[var(--mc-ink)]"
               >
                 <LogOut className="h-3.5 w-3.5" />
               </button>
@@ -316,15 +284,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <button
               type="button"
               onClick={() => setLoginModalOpen(true)}
-              title={compact ? "登录 / 注册" : undefined}
+              title={compact ? "登录" : undefined}
               className={`flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[var(--mc-ink)] py-2.5 text-xs font-semibold text-[var(--mc-surface)] transition hover:opacity-90 ${
                 compact ? "px-0" : "px-3"
               }`}
             >
               <LogIn className="h-3.5 w-3.5 shrink-0" />
-              {!compact && (
-                <span>{!hasAdmin ? "初始化管理员" : "登录 / 注册"}</span>
-              )}
+              {!compact && <span>{!hasAdmin ? "初始化" : "登录"}</span>}
             </button>
           )}
         </div>
@@ -334,23 +300,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="flex min-h-screen bg-[var(--mc-bg)] text-[var(--mc-ink)]">
-      {/* 桌面端左侧抽屉导航 */}
       <aside
-        className={`sticky top-0 hidden h-screen shrink-0 border-r border-[var(--mc-border)] transition-all duration-200 md:block ${
-          collapsed ? "w-[68px]" : "w-[236px]"
+        className={`sticky top-0 hidden h-screen shrink-0 border-r border-[var(--mc-border)]/70 transition-all duration-200 md:block ${
+          collapsed ? "w-[68px]" : "w-[216px]"
         }`}
       >
         {sidebarContent(false)}
       </aside>
 
-      {/* 移动端顶部轻量栏 + 左侧滑出抽屉 */}
       {mobileOpen && (
         <div
-          className="fixed inset-0 z-50 flex bg-black/50 backdrop-blur-xs md:hidden"
+          className="fixed inset-0 z-50 flex bg-black/40 backdrop-blur-xs md:hidden"
           onClick={() => setMobileOpen(false)}
         >
           <aside
-            className="h-full w-[256px] border-r border-[var(--mc-border)] shadow-2xl"
+            className="h-full w-[236px] shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             {sidebarContent(true)}
@@ -358,26 +322,24 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       )}
 
-      {/* 右侧主内容区 */}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* 移动端顶栏 */}
-        <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-[var(--mc-border)] bg-[var(--mc-bg)]/92 px-4 backdrop-blur-md md:hidden">
+        <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-[var(--mc-border)]/70 bg-[var(--mc-surface)]/90 px-4 backdrop-blur-md md:hidden">
           <button
             type="button"
             onClick={() => setMobileOpen(true)}
-            aria-label="打开左侧导航抽屉"
-            className="cursor-pointer rounded-xl border border-[var(--mc-border)] bg-[var(--mc-surface)] p-2 text-[var(--mc-ink)]"
+            aria-label="打开导航"
+            className="cursor-pointer rounded-xl p-2 text-[var(--mc-ink)]"
           >
             <Menu className="h-4 w-4" />
           </button>
-          <Link href="/" className="text-sm font-extrabold tracking-tight">
-            motion<span className="font-normal text-[var(--mc-ink-muted)]">copy</span>
+          <Link href="/" className="text-sm font-bold tracking-tight">
+            MotionCopy
           </Link>
           <button
             type="button"
             onClick={() => setThemeOpen(true)}
-            aria-label="主题配色"
-            className="cursor-pointer rounded-xl border border-[var(--mc-border)] bg-[var(--mc-surface)] p-2 text-[var(--mc-ink)]"
+            aria-label="主题"
+            className="cursor-pointer rounded-xl p-2 text-[var(--mc-ink)]"
           >
             <Palette className="h-4 w-4" />
           </button>
