@@ -24,9 +24,18 @@ export function setStoredToken(token: string | null): void {
 
 export class ApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  code?: string;
+  data?: Record<string, unknown>;
+  constructor(
+    status: number,
+    message: string,
+    code?: string,
+    data?: Record<string, unknown>
+  ) {
     super(message);
     this.status = status;
+    this.code = code;
+    this.data = data;
   }
 }
 
@@ -50,14 +59,27 @@ export async function apiFetch<T>(
   });
 
   if (!res.ok) {
-    let detail = `请求失败 (${res.status})`;
+    let message = `请求失败 (${res.status})`;
+    let code: string | undefined;
+    let data: Record<string, unknown> | undefined;
     try {
-      const body = (await res.json()) as { detail?: string; error?: string };
-      detail = body.detail || body.error || detail;
+      const body = (await res.json()) as {
+        detail?: string | { code?: string; message?: string; [key: string]: unknown };
+        error?: string;
+      };
+      if (body.detail && typeof body.detail === "object") {
+        code = body.detail.code;
+        message = body.detail.message || message;
+        data = body.detail;
+      } else if (typeof body.detail === "string") {
+        message = body.detail;
+      } else if (body.error) {
+        message = body.error;
+      }
     } catch {
       // 保持默认错误信息
     }
-    throw new ApiError(res.status, detail);
+    throw new ApiError(res.status, message, code, data);
   }
 
   if (res.status === 204) {

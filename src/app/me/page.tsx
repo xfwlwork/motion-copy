@@ -5,7 +5,9 @@ import Link from "next/link";
 import {
   Bookmark,
   CheckCircle2,
+  Coins,
   Copy,
+  Crown,
   Heart,
   LogIn,
   Shield,
@@ -15,14 +17,21 @@ import {
 import { useAuth } from "@/contexts/AuthContext";
 import { useTheme } from "@/contexts/ThemeContext";
 import { apiFetch } from "@/lib/api-client";
-import type { RemixDraftRecord, TemplateRecord } from "@/types/template";
+import type {
+  CreditLogRecord,
+  RemixDraftRecord,
+  TemplateRecord,
+} from "@/types/template";
 
 export default function MePage() {
   const { user, setLoginModalOpen, logout } = useAuth();
   const { preset } = useTheme();
-  const [tab, setTab] = useState<"favorites" | "drafts" | "profile">("favorites");
+  const [tab, setTab] = useState<"credits" | "favorites" | "drafts" | "profile">(
+    "credits"
+  );
   const [favItems, setFavItems] = useState<TemplateRecord[]>([]);
   const [drafts, setDrafts] = useState<RemixDraftRecord[]>([]);
+  const [creditLogs, setCreditLogs] = useState<CreditLogRecord[]>([]);
   const [toast, setToast] = useState<string | null>(null);
 
   function showToast(msg: string) {
@@ -37,6 +46,9 @@ export default function MePage() {
       .catch(() => {});
     apiFetch<RemixDraftRecord[]>("/me/drafts")
       .then(setDrafts)
+      .catch(() => {});
+    apiFetch<{ logs: CreditLogRecord[] }>("/workbench/credits")
+      .then((res) => setCreditLogs(res.logs))
       .catch(() => {});
   }, [user]);
 
@@ -91,11 +103,21 @@ export default function MePage() {
             {user.username[0]?.toUpperCase()}
           </div>
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-xl font-extrabold">{user.username}</h1>
-              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--mc-surface-muted)] px-2.5 py-0.5 font-mono text-[11px] font-semibold">
-                <Shield className="h-3 w-3" />
-                {user.role}
+              <span
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-mono text-[11px] font-bold ${
+                  user.membership_tier === "svip"
+                    ? "bg-amber-500/20 text-amber-600"
+                    : "bg-[var(--mc-surface-muted)] text-[var(--mc-ink-muted)]"
+                }`}
+              >
+                <Crown className="h-3 w-3" />
+                {user.membership_tier === "svip" ? "SVIP 会员" : "免费体验版"}
+              </span>
+              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--mc-surface-muted)] px-2.5 py-0.5 font-mono text-[11px] font-bold">
+                <Coins className="h-3 w-3 text-amber-500" />
+                {user.credits} 积分
               </span>
             </div>
             <p className="mt-0.5 text-xs text-[var(--mc-ink-muted)]">
@@ -116,6 +138,7 @@ export default function MePage() {
       {/* Tabs */}
       <div className="mt-6 flex flex-wrap gap-2">
         {[
+          { id: "credits", label: `积分流水 (${creditLogs.length})`, icon: Coins },
           { id: "favorites", label: `我的收藏 (${favItems.length})`, icon: Heart },
           { id: "drafts", label: `Remix 草稿 (${drafts.length})`, icon: Bookmark },
           { id: "profile", label: "账号与权限", icon: Shield },
@@ -139,6 +162,52 @@ export default function MePage() {
           );
         })}
       </div>
+
+      {/* Tab 0: 积分收支明细 */}
+      {tab === "credits" && (
+        <section className="mt-5 overflow-hidden rounded-3xl border border-[var(--mc-border)] bg-[var(--mc-surface)]">
+          {creditLogs.length === 0 ? (
+            <div className="py-14 text-center text-xs text-[var(--mc-ink-muted)]">
+              暂无积分流水记录，去{" "}
+              <Link href="/workbench" className="font-semibold text-[var(--mc-ink)] underline">
+                工作台
+              </Link>{" "}
+              体验在线生成吧。
+            </div>
+          ) : (
+            <div className="divide-y divide-[var(--mc-border)] text-xs">
+              {creditLogs.map((lg) => (
+                <div
+                  key={lg.id}
+                  className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5"
+                >
+                  <div>
+                    <div className="font-semibold">{lg.reason}</div>
+                    <div className="mt-0.5 font-mono text-[10px] text-[var(--mc-ink-muted)]">
+                      {new Date(lg.created_at).toLocaleString("zh-CN", {
+                        hour12: false,
+                      })}{" "}
+                      · 操作人：{lg.operator}
+                    </div>
+                  </div>
+                  <div className="text-right font-mono">
+                    <div
+                      className={`text-sm font-extrabold ${
+                        lg.delta >= 0 ? "text-emerald-600" : "text-rose-600"
+                      }`}
+                    >
+                      {lg.delta > 0 ? `+${lg.delta}` : lg.delta}
+                    </div>
+                    <div className="text-[10px] text-[var(--mc-ink-muted)]">
+                      余额 {lg.balance_after}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Tab 1: 收藏 */}
       {tab === "favorites" && (

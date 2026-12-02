@@ -146,12 +146,16 @@ export interface TemplateDatabase {
 }
 
 export type UserRole = "admin" | "editor" | "user";
+export type MembershipTier = "free" | "svip";
+export type SpeedTier = "fast" | "svip" | "turbo";
 
 export interface UserPublic {
   id: number;
   username: string;
   email: string;
   role: UserRole;
+  membership_tier: MembershipTier;
+  credits: number;
   permissions: string[];
   is_active: boolean;
   theme_preset: string;
@@ -256,5 +260,93 @@ export interface CrawlerScheduleRecord {
   last_run_at: string | null;
   last_job_id: number | null;
   created_at: string;
+  updated_at: string;
+}
+
+export interface CreditLogRecord {
+  id: number;
+  user_id: number;
+  delta: number;
+  balance_after: number;
+  reason: string;
+  job_id: number | null;
+  operator: string;
+  created_at: string;
+}
+
+export interface WorkbenchTemplatePreset {
+  id: "popup-quote" | "data-pulse" | "tiktok-kinetic";
+  name: string;
+  category: string;
+  aspectRatio: string;
+  width: number;
+  height: number;
+  fps: number;
+  defaultAccent: string;
+  description: string;
+  sampleScript: string;
+}
+
+export interface WorkbenchTierPreset {
+  id: SpeedTier;
+  label: string;
+  credits: number;
+  priority: number;
+  requiresSvip: boolean;
+  resolution: string;
+  badge: string;
+  desc: string;
+}
+
+export interface WorkbenchScene {
+  id: string;
+  index: number;
+  startSec: number;
+  durationSec: number;
+  kicker: string;
+  headline: string;
+  subtitle: string;
+  highlight: string;
+  metricValue: string;
+  metricPercent: number;
+}
+
+export interface WorkbenchSceneSpec {
+  version: number;
+  templateId: "popup-quote" | "data-pulse" | "tiktok-kinetic";
+  templateName: string;
+  aspectRatio: string;
+  width: number;
+  height: number;
+  fps: number;
+  totalDurationSec: number;
+  accentColor: string;
+  watermark: boolean;
+  referenceImageUrl: string | null;
+  globalTitle: string;
+  scenes: WorkbenchScene[];
+}
+
+export interface WorkbenchJobRecord {
+  id: number;
+  user_id: number;
+  template_id: "popup-quote" | "data-pulse" | "tiktok-kinetic";
+  template_name: string;
+  speed_tier: SpeedTier;
+  priority: number;
+  credits_cost: number;
+  credits_refunded: boolean;
+  script_text: string;
+  reference_image_url: string | null;
+  accent_color: string | null;
+  status: "queued" | "processing" | "completed" | "failed" | string;
+  stage_label: string;
+  progress_percent: number;
+  queue_position: number;
+  scene_spec: WorkbenchSceneSpec | null;
+  error_message: string | null;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
   updated_at: string;
 }

@@ -7,7 +7,9 @@ import {
   Bot,
   ChevronLeft,
   ChevronRight,
+  Coins,
   Compass,
+  Crown,
   FileCheck2,
   Home,
   LogIn,
@@ -18,6 +20,7 @@ import {
   Sparkles,
   User as UserIcon,
   Users,
+  Wand2,
   X,
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
@@ -30,6 +33,7 @@ const SIDEBAR_KEY = "motioncopy_sidebar_collapsed_v1";
 const MAIN_NAV = [
   { href: "/", label: "首页", icon: Home, matchExact: true },
   { href: "/plaza", label: "广场", icon: Compass, matchExact: false },
+  { href: "/workbench", label: "工作台", icon: Wand2, matchExact: false },
   { href: "/studio", label: "制作", icon: Sparkles, matchExact: false },
   { href: "/me", label: "我的", icon: UserIcon, matchExact: false },
 ];
@@ -281,9 +285,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 </span>
                 {!compact && (
                   <div className="min-w-0">
-                    <div className="truncate text-xs font-bold">{user.username}</div>
-                    <div className="text-[10px] text-[var(--mc-ink-muted)]">
-                      {ROLE_LABELS[user.role] ?? user.role}
+                    <div className="flex items-center gap-1 truncate text-xs font-bold">
+                      <span className="truncate">{user.username}</span>
+                      {user.membership_tier === "svip" && (
+                        <Crown className="h-3 w-3 shrink-0 text-amber-500" />
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5 text-[10px] text-[var(--mc-ink-muted)]">
+                      <span>{ROLE_LABELS[user.role] ?? user.role}</span>
+                      <span>·</span>
+                      <span className="inline-flex items-center gap-0.5 font-mono">
+                        <Coins className="h-2.5 w-2.5 text-amber-500" />
+                        {user.credits}
+                      </span>
                     </div>
                   </div>
                 )}
