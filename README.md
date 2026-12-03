@@ -106,7 +106,22 @@ npm run dev
 
 ## Environment Variables
 
-### Backend (`backend/.env`)
+Configuration is split by responsibility with **no duplicated keys**:
+
+### Root (`.env.local` for local dev / `.env` for Docker) — Frontend & Shared Credentials
+
+Shared external credentials (`LLM_*`, `GITHUB_TOKEN`) are configured **once here** and automatically loaded by Next.js, CLI sync scripts, and FastAPI.
+
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `BACKEND_ORIGIN` | `http://127.0.0.1:8000` | FastAPI backend origin proxied by `next.config.ts` |
+| `LLM_API_BASE_URL` | `https://api.openai.com/v1` | OpenAI-compatible API base URL (used for Workbench AI storyboarding, AI script writing, and crawler summaries) |
+| `LLM_API_KEY` | *(empty)* | Optional OpenAI-compatible API key; falls back to deterministic rules when empty |
+| `LLM_MODEL` | `gpt-4o-mini` | Model identifier on the configured OpenAI-compatible endpoint |
+| `LLM_TIMEOUT_SECONDS` | `25` | Timeout in seconds for backend LLM requests |
+| `GITHUB_TOKEN` | *(empty)* | Optional GitHub PAT for higher crawler & search API rate limits |
+
+### Backend (`backend/.env`) — Database, Auth & Storage Only
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
@@ -116,7 +131,6 @@ npm run dev
 | `CORS_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | Comma-separated allowed frontend origins |
 | `ALLOW_PUBLIC_ADMIN_BOOTSTRAP` | `true` | Set to `false` in public deployments to prevent first-user admin takeover |
 | `SEED_ADMIN_PASSWORD` | *(empty)* | Pre-seeds an initial admin account on startup when no admin exists |
-| `GITHUB_TOKEN` | *(empty)* | Optional GitHub PAT for higher crawler API rate limits |
 | `UPLOADS_DIR` | `public/uploads` | Local directory for user-uploaded reference images (`STORAGE_BACKEND=local`) |
 | `STORAGE_BACKEND` | `local` | Media storage backend: `local` or `s3` (compatible with **MinIO**, **Cloudflare R2**, **Aliyun OSS**, **Tencent COS**, **AWS S3**) |
 | `S3_ENDPOINT_URL` | *(empty)* | S3-compatible endpoint URL (e.g. `http://127.0.0.1:9000` for MinIO or R2/OSS endpoint) |
@@ -124,13 +138,6 @@ npm run dev
 | `S3_ACCESS_KEY` / `S3_SECRET_KEY` | *(empty)* | S3-compatible access credentials |
 | `S3_PUBLIC_BASE_URL` | *(empty)* | Public CDN/bucket base URL returned to the frontend (enable bucket CORS for Canvas export) |
 | `S3_FORCE_PATH_STYLE` | `true` | `true` for MinIO / R2 path-style URLs; `false` for virtual-hosted-style OSS / AWS S3 |
-
-### Frontend (`.env.local`)
-
-| Variable | Default | Description |
-| :--- | :--- | :--- |
-| `BACKEND_ORIGIN` | `http://127.0.0.1:8000` | FastAPI backend origin proxied by `next.config.ts` |
-| `LLM_API_KEY` | *(empty)* | Optional OpenAI-compatible key for CLI template summarization scripts |
 
 ---
 

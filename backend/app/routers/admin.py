@@ -5,7 +5,7 @@ import json
 import math
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
@@ -583,31 +583,37 @@ def admin_cancel_crawl_job(
 @router.get("/crawler/jobs/{job_id}/stream")
 async def admin_stream_crawl_job(
     job_id: int,
+    request: Request,
     _operator: User = Depends(require_permissions("crawler:manage")),
 ):
-    """SSE 实时推送任务状态、进度、过程日志与结果明细，到达终态自动结束流"""
+    """SSE 实时推送任务状态、进度、过程日志与结果明细，到达终态或客户端断开时自动结束流"""
 
     async def event_generator():
         last_signature = ""
-        for _ in range(600):  # 最长 10 分钟保护
-            db = SessionLocal()
-            try:
-                job = db.query(CrawlJob).filter(CrawlJob.id == job_id).first()
-                if not job:
-                    yield f"event: error\ndata: {json.dumps({'detail': '任务不存在'}, ensure_ascii=False)}\n\n"
+        try:
+            for _ in range(600):  # 最长 10 分钟保护
+                if await request.is_disconnected():
                     return
-                detail = _serialize_job_detail(db, job)
-                payload = detail.model_dump(mode="json")
-                sig = f"{detail.status}:{detail.processed_count}:{detail.progress_percent}:{len(detail.logs)}:{len(detail.items)}:{detail.current_target}"
-                if sig != last_signature:
-                    last_signature = sig
-                    yield f"event: progress\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
-                if detail.status in TERMINAL_STATUSES:
-                    yield f"event: done\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
-                    return
-            finally:
-                db.close()
-            await asyncio.sleep(1.0)
+                db = SessionLocal()
+                try:
+                    job = db.query(CrawlJob).filter(CrawlJob.id == job_id).first()
+                    if not job:
+                        yield f"event: error\ndata: {json.dumps({'detail': '任务不存在'}, ensure_ascii=False)}\n\n"
+                        return
+                    detail = _serialize_job_detail(db, job)
+                    payload = detail.model_dump(mode="json")
+                    sig = f"{detail.status}:{detail.processed_count}:{detail.progress_percent}:{len(detail.logs)}:{len(detail.items)}:{detail.current_target}"
+                    if sig != last_signature:
+                        last_signature = sig
+                        yield f"event: progress\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+                    if detail.status in TERMINAL_STATUSES:
+                        yield f"event: done\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+                        return
+                finally:
+                    db.close()
+                await asyncio.sleep(1.0)
+        except asyncio.CancelledError:
+            return
 
     return StreamingResponse(
         event_generator(),

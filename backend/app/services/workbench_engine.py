@@ -8,8 +8,10 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from ..config import settings
 from ..database import SessionLocal
 from ..models import CreditLog, User, WorkbenchJob
+from .llm_client import chat_json, is_llm_configured
 
 WORKBENCH_TEMPLATES: dict[str, dict[str, Any]] = {
     "popup-quote": {
@@ -105,7 +107,7 @@ SPEED_TIER_CONFIG: dict[str, dict[str, Any]] = {
         "credits": 5,
         "priority": 3,
         "requiresSvip": False,
-        "resolution": "720p",
+        "resolution": "支持 1080p",
         "stepDelay": 0.9,
         "badge": "标准通道",
         "desc": "普通排队通道，免费用户每日轻松体验",
@@ -133,6 +135,88 @@ SPEED_TIER_CONFIG: dict[str, dict[str, Any]] = {
         "desc": "SVIP 最高优先级独立快道，支持 3 并发极速出片",
     },
 }
+
+RESOLUTION_OPTIONS: list[dict[str, str]] = [
+    {"id": "480p", "label": "480p", "desc": "轻量快传"},
+    {"id": "720p", "label": "720p", "desc": "标准高清"},
+    {"id": "1080p", "label": "1080p", "desc": "全高清"},
+]
+
+DURATION_OPTIONS: list[dict[str, Any]] = [
+    {"id": "auto", "label": "智能时长", "seconds": None},
+    {"id": "10", "label": "10s", "seconds": 10},
+    {"id": "15", "label": "15s", "seconds": 15},
+    {"id": "30", "label": "30s", "seconds": 30},
+]
+
+_RESOLUTION_DIMENSIONS: dict[str, dict[str, tuple[int, int]]] = {
+    "16:9": {
+        "480p": (854, 480),
+        "720p": (1280, 720),
+        "1080p": (1920, 1080),
+    },
+    "9:16": {
+        "480p": (480, 854),
+        "720p": (720, 1280),
+        "1080p": (1080, 1920),
+    },
+    "1:1": {
+        "480p": (540, 540),
+        "720p": (960, 960),
+        "1080p": (1080, 1080),
+    },
+}
+
+
+def resolve_output_dimensions(
+    aspect_ratio: str, resolution: str, fallback_w: int, fallback_h: int
+) -> tuple[int, int]:
+    ratio_map = _RESOLUTION_DIMENSIONS.get(aspect_ratio)
+    if ratio_map and resolution in ratio_map:
+        return ratio_map[resolution]
+    return fallback_w, fallback_h
+
+
+def _apply_target_duration(
+    scenes: list[dict[str, Any]], target_duration: int | None
+) -> float:
+    """将各幕时长按文案字数权重精确对齐到用户选择的目标总时长（秒）。"""
+    if not scenes:
+        return float(target_duration or 6)
+    if target_duration is None or target_duration <= 0:
+        cursor = 0.0
+        for s in scenes:
+            dur = round(max(1.5, float(s.get("durationSec") or 3.0)), 2)
+            s["startSec"] = round(cursor, 2)
+            s["durationSec"] = dur
+            cursor += dur
+        return round(cursor, 2)
+
+    weights = [
+        max(
+            6,
+            len(str(s.get("headline") or ""))
+            + len(str(s.get("subtitle") or ""))
+            + 6,
+        )
+        for s in scenes
+    ]
+    total_w = float(sum(weights)) or 1.0
+    target = float(target_duration)
+    allocated = [round(max(1.2, target * (w / total_w)), 1) for w in weights]
+
+    # 尾差精确吸收到最长的一幕，保证总时长与用户所选一致
+    diff = round(target - sum(allocated), 1)
+    if abs(diff) >= 0.05:
+        max_idx = max(range(len(allocated)), key=lambda i: allocated[i])
+        allocated[max_idx] = round(max(1.2, allocated[max_idx] + diff), 1)
+
+    cursor = 0.0
+    for idx, s in enumerate(scenes):
+        s["startSec"] = round(cursor, 2)
+        s["durationSec"] = allocated[idx]
+        cursor += allocated[idx]
+    return round(cursor, 2)
 
 
 def _utcnow() -> datetime:
@@ -241,6 +325,8 @@ def build_scene_spec_from_script(
     reference_image_url: str | None,
     accent_color: str | None,
     speed_tier: str,
+    resolution: str = "720p",
+    target_duration: int | None = None,
 ) -> dict[str, Any]:
     """将口播文本/SRT 智能拆分为结构化可编辑分镜 JSON（SceneSpec）"""
     tpl = WORKBENCH_TEMPLATES[template_id]
@@ -257,8 +343,9 @@ def build_scene_spec_from_script(
     if not raw_sentences:
         raw_sentences = [script_text.strip() or "MotionCopy 在线动效预览"]
 
-    # 归一化为 2~5 幕高节奏镜头
-    chunks = raw_sentences[:5]
+    # 30s 深度视频允许最多 7 幕，常规默认 2~5 幕高节奏镜头
+    max_scenes = 7 if (target_duration is not None and target_duration >= 25) else 5
+    chunks = raw_sentences[:max_scenes]
     if len(chunks) == 1 and len(chunks[0]) > 22:
         parts = [p.strip() for p in re.split(r"[，,、]+", chunks[0]) if p.strip()]
         if len(parts) >= 2:
@@ -342,20 +429,380 @@ def build_scene_spec_from_script(
         scenes.append(scene_item)
         cursor += sec_per_scene
 
+    out_w, out_h = resolve_output_dimensions(
+        tpl["aspectRatio"], resolution, tpl["width"], tpl["height"]
+    )
+    total_dur = _apply_target_duration(scenes, target_duration)
+
     return {
         "version": 1,
         "templateId": template_id,
         "templateName": tpl["name"],
         "aspectRatio": tpl["aspectRatio"],
-        "width": tpl["width"],
-        "height": tpl["height"],
+        "resolution": resolution,
+        "targetDurationSec": target_duration,
+        "designWidth": tpl["width"],
+        "designHeight": tpl["height"],
+        "width": out_w,
+        "height": out_h,
         "fps": tpl["fps"],
-        "totalDurationSec": round(cursor, 2),
+        "totalDurationSec": max(2.0, total_dur),
         "accentColor": accent_color or tpl["defaultAccent"],
         "watermark": speed_tier == "fast",
         "referenceImageUrl": reference_image_url,
         "globalTitle": chunks[0][:22],
+        "generatedBy": "rule",
         "scenes": scenes,
+    }
+
+
+TEMPLATE_AI_GUIDANCE: dict[str, str] = {
+    "popup-quote": (
+        "模板为「定格纸艺金句卡」(16:9)。请提炼 3~4 幕高传播力观点金句："
+        "每幕 kicker 为简短序号或主题标签(2~8字)，headline 为核心金句主标题(6~18字，短促有力)，"
+        "subtitle 为展开解释的副文案(10~42字)。"
+    ),
+    "data-pulse": (
+        "模板为「科技风数据增长卡片」(16:9)。请提炼 3~4 幕数据成果："
+        "每幕 kicker 为序号(如 01)，headline 为核心增长结论(6~18字)，subtitle 为补充说明(10~40字)，"
+        "metricValue 为最具冲击力的核心指标字符串(如 60倍 / 420% / 98% / 3分钟)，"
+        "metricPercent 为 28~100 的整数以体现各幕数值相对高低。"
+    ),
+    "tiktok-kinetic": (
+        "模板为「竖屏口播高亮字幕」(9:16)。面向短视频前 3 秒留人节奏，拆成 3~5 幕："
+        "每幕 kicker 为短标签(2~8字)，headline 为高冲击大字钩子(6~16字)，subtitle 为补充口播字幕(8~36字)。"
+    ),
+    "split-comparison": (
+        "模板为「双栏对比卡片」(16:9)。每幕呈现鲜明的旧痛点 vs 新亮点对撞，共 3~4 幕："
+        "kicker 为 VS 01 / VS 02 等，leftLabel 为简短左栏标签(如 BEFORE · 传统方式)，"
+        "leftText 为旧方案痛点(8~34字)，rightLabel 为右栏标签(如 AFTER · 推荐方案)，"
+        "rightText 为新方案亮点(8~34字)，headline 填 rightText，subtitle 填 leftText。"
+    ),
+    "story-timeline": (
+        "模板为「演进节点时间轴」(16:9)。按步骤、阶段或年份拆成 3~5 幕："
+        "kicker 为简短节点标签(2~10字，如 第一步 / STEP 01 / 2026)，"
+        "headline 为该阶段核心动作或里程碑(6~18字)，subtitle 为具体说明(10~40字)。"
+    ),
+    "audiogram-wave": (
+        "模板为「播客声波字幕卡」(1:1)。拆成 3~4 幕播客金句切片："
+        "kicker 为期号标签(如 EP.01)，headline 为播客金句主标题(6~18字)，"
+        "subtitle 为下方同步口播字幕(10~42字)。"
+    ),
+    "pixel-dialogue": (
+        "模板为「像素角色对话框」(16:9)。拆成 3~5 幕生动有趣的双人对话小剧场："
+        "kicker 为说话角色名(2~6字，如 小像素 / 助手，或沿用原文角色名)，"
+        "headline 为对话前半句(6~22字)，subtitle 为对话后半句(0~28字，可留空)。"
+    ),
+}
+
+HEX_COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
+
+
+def _normalize_ai_scenes(
+    raw_scenes: Any,
+    template_id: str,
+    *,
+    max_scenes: int = 5,
+) -> list[dict[str, Any]] | None:
+    if not isinstance(raw_scenes, list) or len(raw_scenes) == 0:
+        return None
+
+    duration_map = {
+        "popup-quote": 3.2,
+        "split-comparison": 3.2,
+        "story-timeline": 3.0,
+        "audiogram-wave": 3.0,
+        "pixel-dialogue": 3.4,
+    }
+    default_dur = duration_map.get(template_id, 2.8)
+    scenes: list[dict[str, Any]] = []
+    cursor = 0.0
+
+    for idx, item in enumerate(raw_scenes[:max_scenes]):
+        if not isinstance(item, dict):
+            continue
+
+        left_text = str(item.get("leftText") or "").strip()[:44]
+        right_text = str(item.get("rightText") or "").strip()[:44]
+        headline = str(item.get("headline") or "").strip()[:40]
+        subtitle = str(item.get("subtitle") or "").strip()[:60]
+
+        if template_id == "split-comparison":
+            if not right_text:
+                right_text = headline
+            if not left_text:
+                left_text = subtitle
+            if not right_text and not left_text:
+                continue
+            headline = right_text or left_text
+            subtitle = left_text or right_text
+        elif not headline:
+            if subtitle:
+                headline, subtitle = subtitle[:24], subtitle[24:]
+            else:
+                continue
+
+        default_kicker = (
+            f"VS 0{idx + 1}"
+            if template_id == "split-comparison"
+            else f"STEP 0{idx + 1}"
+            if template_id == "story-timeline"
+            else f"EP.0{idx + 1}"
+            if template_id == "audiogram-wave"
+            else ("小像素" if idx % 2 == 0 else "助手")
+            if template_id == "pixel-dialogue"
+            else f"0{idx + 1}"
+        )
+        kicker = str(item.get("kicker") or default_kicker).strip()[:12] or default_kicker
+
+        raw_dur = item.get("durationSec")
+        try:
+            dur = float(raw_dur) if raw_dur is not None else default_dur
+        except (TypeError, ValueError):
+            dur = default_dur
+        dur = round(max(2.2, min(4.8, dur)), 1)
+
+        metric_val = str(item.get("metricValue") or "").strip()[:16]
+        if not metric_val:
+            metric_val = f"{min(98, 52 + idx * 14)}%"
+        try:
+            metric_pct = int(item.get("metricPercent"))
+        except (TypeError, ValueError):
+            metric_pct = min(98, 52 + idx * 14)
+        metric_pct = max(28, min(100, metric_pct))
+
+        highlight = str(item.get("highlight") or "").strip()[:16] or (
+            metric_val if template_id == "data-pulse" else headline[:6]
+        )
+
+        scene_item: dict[str, Any] = {
+            "id": f"scene-{len(scenes) + 1}",
+            "index": len(scenes) + 1,
+            "startSec": round(cursor, 2),
+            "durationSec": dur,
+            "kicker": kicker,
+            "headline": headline,
+            "subtitle": subtitle,
+            "highlight": highlight,
+            "metricValue": metric_val,
+            "metricPercent": metric_pct,
+        }
+        if template_id == "split-comparison":
+            scene_item.update(
+                {
+                    "leftLabel": str(item.get("leftLabel") or "BEFORE · 传统方式").strip()[:22],
+                    "leftText": left_text or subtitle,
+                    "rightLabel": str(item.get("rightLabel") or "AFTER · 推荐方案").strip()[:22],
+                    "rightText": right_text or headline,
+                }
+            )
+        scenes.append(scene_item)
+        cursor += dur
+
+    return scenes if scenes else None
+
+
+async def build_scene_spec_with_ai(
+    template_id: str,
+    script_text: str,
+    reference_image_url: str | None,
+    accent_color: str | None,
+    speed_tier: str,
+    resolution: str = "720p",
+    target_duration: int | None = None,
+) -> dict[str, Any]:
+    """优先调用 OpenAI 兼容 LLM 进行智能拆镜与文案提炼，未配置或异常时自动降级到规则引擎。"""
+    fallback = build_scene_spec_from_script(
+        template_id=template_id,
+        script_text=script_text,
+        reference_image_url=reference_image_url,
+        accent_color=accent_color,
+        speed_tier=speed_tier,
+        resolution=resolution,
+        target_duration=target_duration,
+    )
+    if not is_llm_configured():
+        return fallback
+
+    tpl = WORKBENCH_TEMPLATES[template_id]
+    max_scenes = 7 if (target_duration is not None and target_duration >= 25) else 5
+    duration_hint = (
+        f"目标视频总时长约 {target_duration} 秒，建议拆分 "
+        f"{'5~7' if target_duration >= 25 else '3~5'} 幕并合理分配每幕 durationSec。"
+        if target_duration
+        else "请根据文案节奏自然拆分 3~5 幕。"
+    )
+    guidance = TEMPLATE_AI_GUIDANCE.get(template_id, "拆成 3~4 幕高节奏动效分镜。")
+    system_prompt = (
+        "你是 MotionCopy 专业短视频动效分镜导演。请将用户的口播文案或 SRT 字幕提炼为可直接渲染的结构化分镜 JSON。\n"
+        f"{guidance}\n"
+        f"{duration_hint}\n"
+        "严格遵守：\n"
+        "1. 仅输出合法 JSON 对象，不要包含解释文字。\n"
+        "2. 忠于用户原意，精炼文字使其适合大字动态画面阅读，不要编造用户未提及的虚假具体数据。\n"
+        "3. 返回格式："
+        '{"globalTitle":"12字以内总标题","scenes":[{"kicker":"角标","headline":"主标题","subtitle":"副文案",'
+        '"durationSec":3.0,"metricValue":"核心数值","metricPercent":80,'
+        '"leftLabel":"BEFORE · 传统方式","leftText":"旧痛点","rightLabel":"AFTER · 推荐方案","rightText":"新亮点"}]}'
+    )
+    user_prompt = json.dumps(
+        {
+            "templateId": template_id,
+            "templateName": tpl["name"],
+            "aspectRatio": tpl["aspectRatio"],
+            "resolution": resolution,
+            "targetDurationSec": target_duration,
+            "script": script_text[:3000],
+        },
+        ensure_ascii=False,
+    )
+
+    ai_data = await chat_json(
+        system_prompt=system_prompt,
+        user_prompt=user_prompt,
+        temperature=0.35,
+        max_tokens=1600,
+    )
+    if not ai_data:
+        return fallback
+
+    normalized_scenes = _normalize_ai_scenes(
+        ai_data.get("scenes"), template_id, max_scenes=max_scenes
+    )
+    if not normalized_scenes:
+        return fallback
+
+    total_dur = _apply_target_duration(normalized_scenes, target_duration)
+    out_w, out_h = resolve_output_dimensions(
+        tpl["aspectRatio"], resolution, tpl["width"], tpl["height"]
+    )
+    global_title = (
+        str(ai_data.get("globalTitle") or "").strip()[:24]
+        or normalized_scenes[0]["headline"][:22]
+    )
+
+    return {
+        "version": 1,
+        "templateId": template_id,
+        "templateName": tpl["name"],
+        "aspectRatio": tpl["aspectRatio"],
+        "resolution": resolution,
+        "targetDurationSec": target_duration,
+        "designWidth": tpl["width"],
+        "designHeight": tpl["height"],
+        "width": out_w,
+        "height": out_h,
+        "fps": tpl["fps"],
+        "totalDurationSec": max(2.0, total_dur),
+        "accentColor": accent_color or tpl["defaultAccent"],
+        "watermark": speed_tier == "fast",
+        "referenceImageUrl": reference_image_url,
+        "globalTitle": global_title,
+        "generatedBy": "llm",
+        "llmModel": settings.LLM_MODEL,
+        "scenes": normalized_scenes,
+    }
+
+
+async def generate_ai_script(
+    *,
+    topic: str,
+    template_id: str | None = None,
+    auto_recommend_template: bool = True,
+) -> dict[str, Any]:
+    """根据一句主题或草稿，生成适配工作台模板的高节奏口播脚本并推荐最佳模板。"""
+    clean_topic = topic.strip()
+    valid_tpl_id = (
+        template_id if template_id in WORKBENCH_TEMPLATES else "popup-quote"
+    )
+    fallback_tpl = WORKBENCH_TEMPLATES[valid_tpl_id]
+
+    if is_llm_configured():
+        templates_brief = [
+            {
+                "id": t["id"],
+                "name": t["name"],
+                "category": t["category"],
+                "aspectRatio": t["aspectRatio"],
+                "description": t["description"],
+            }
+            for t in WORKBENCH_TEMPLATES.values()
+        ]
+        system_prompt = (
+            "你是 MotionCopy 短视频口播编剧。根据用户输入的主题或初稿，创作一段 60~140 字、"
+            "包含 3~4 个完整短句（用中文句号、分号或换行分隔）、非常适合动效图文视频呈现的简体中文口播文案。\n"
+            "- 若适配 split-comparison，每句采用「传统/旧痛点……，而新方案……」的对比句式；\n"
+            "- 若适配 story-timeline，每句以「第一步：……；第二步：……」开头；\n"
+            "- 若适配 pixel-dialogue，每句以「角色A：……；角色B：……」双人对话呈现；\n"
+            "- 若适配 data-pulse，突出关键效率或比例表达；\n"
+            "严格输出 JSON："
+            '{"scriptText":"口播全文","recommendedTemplateId":"模板id","recommendedAccent":"#2563EB","reason":"20字以内推荐理由"}'
+        )
+        user_prompt = json.dumps(
+            {
+                "topic": clean_topic[:1000],
+                "currentTemplateId": valid_tpl_id,
+                "autoRecommendTemplate": auto_recommend_template,
+                "availableTemplates": templates_brief,
+            },
+            ensure_ascii=False,
+        )
+        ai_data = await chat_json(
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            temperature=0.65,
+            max_tokens=900,
+        )
+        if ai_data and isinstance(ai_data.get("scriptText"), str) and ai_data["scriptText"].strip():
+            rec_id = str(ai_data.get("recommendedTemplateId") or "").strip()
+            if not auto_recommend_template or rec_id not in WORKBENCH_TEMPLATES:
+                rec_id = valid_tpl_id
+            rec_tpl = WORKBENCH_TEMPLATES[rec_id]
+            raw_accent = str(ai_data.get("recommendedAccent") or "").strip()
+            rec_accent = (
+                raw_accent if HEX_COLOR_RE.match(raw_accent) else rec_tpl["defaultAccent"]
+            )
+            reason = str(ai_data.get("reason") or f"已按「{rec_tpl['name']}」节奏生成口播").strip()[:60]
+            return {
+                "script_text": ai_data["scriptText"].strip()[:1200],
+                "recommended_template_id": rec_id,
+                "recommended_accent": rec_accent,
+                "reason": reason,
+                "generated_by": "llm",
+                "llm_model": settings.LLM_MODEL,
+            }
+
+    # 未配置 LLM 或请求异常时的本地确定性兜底
+    if valid_tpl_id == "split-comparison":
+        draft = (
+            f"传统方式做「{clean_topic[:24]}」往往耗时又零散，而结构化动效方案只需 1 分钟就能统一呈现；"
+            f"以前改一个细节就得重做整条内容，现在直接在线微调就能即时生效。"
+        )
+    elif valid_tpl_id == "story-timeline":
+        draft = (
+            f"第一步：聚焦「{clean_topic[:22]}」的核心诉求，提炼 3 个关键观点；"
+            f"第二步：挑选契合情绪的动效模板与主题色；"
+            f"第三步：一键生成分镜并微调字幕，快速导出成片。"
+        )
+    elif valid_tpl_id == "pixel-dialogue":
+        draft = (
+            f"小像素：最近总在研究「{clean_topic[:20]}」，怎么表达才更有画面感？"
+            f"助手：拆成三句轻快对话配上动态分镜，观众前 3 秒就能看懂重点！"
+            f"小像素：太棒了，马上生成一条试试效果。"
+        )
+    else:
+        draft = (
+            f"关于「{clean_topic[:26]}」，最关键的不是堆砌信息，而是用 3 幕清晰节奏把核心观点立住。"
+            f"先抛出最让人有共鸣的痛点，再给出可落地的核心方案，最后用一句有力结论收尾，让内容更容易被记住。"
+        )
+
+    return {
+        "script_text": draft,
+        "recommended_template_id": valid_tpl_id,
+        "recommended_accent": fallback_tpl["defaultAccent"],
+        "reason": "当前未检测到可用模型接口，已使用规则助手生成结构化草稿",
+        "generated_by": "rule",
+        "llm_model": None,
     }
 
 
@@ -367,6 +814,7 @@ class WorkbenchEngine:
         self._workers: list[asyncio.Task] = []
         self._stopping = False
         self._worker_concurrency = 2
+        self._job_options: dict[int, tuple[str, int | None]] = {}
 
     def start(self) -> None:
         self._stopping = False
@@ -405,9 +853,17 @@ class WorkbenchEngine:
         finally:
             db.close()
 
-    def enqueue(self, job_id: int, priority: int) -> None:
+    def enqueue(
+        self,
+        job_id: int,
+        priority: int,
+        *,
+        resolution: str = "720p",
+        target_duration: int | None = None,
+    ) -> None:
         if self._queue is None:
             self._queue = asyncio.PriorityQueue()
+        self._job_options[job_id] = (resolution, target_duration)
         self._queue.put_nowait((priority, job_id))
         self._refresh_queue_positions()
 
@@ -475,36 +931,55 @@ class WorkbenchEngine:
 
             tier_cfg = SPEED_TIER_CONFIG.get(job.speed_tier, SPEED_TIER_CONFIG["fast"])
             delay = float(tier_cfg["stepDelay"])
+            use_ai = is_llm_configured()
 
             job.status = "processing"
             job.queue_position = 0
             job.started_at = _utcnow()
-            job.stage_label = "正在分析口播文案与语义断句"
+            job.stage_label = (
+                "AI 正在理解口播语义并提炼高节奏分镜"
+                if use_ai
+                else "正在分析口播文案与语义断句"
+            )
             job.progress_percent = 20
             db.commit()
-            await asyncio.sleep(delay)
+            if not use_ai:
+                await asyncio.sleep(delay)
 
-            job.stage_label = "正在匹配参考图色板与模板动效节奏"
-            job.progress_percent = 55
-            db.commit()
-            await asyncio.sleep(delay)
-
-            spec = build_scene_spec_from_script(
+            resolution, target_duration = self._job_options.pop(
+                job_id, ("720p", None)
+            )
+            spec = await build_scene_spec_with_ai(
                 template_id=job.template_id,
                 script_text=job.script_text,
                 reference_image_url=job.reference_image_url,
                 accent_color=job.accent_color,
                 speed_tier=job.speed_tier,
+                resolution=resolution,
+                target_duration=target_duration,
             )
 
-            job.stage_label = "正在组装可编辑时间轴与实时预览画布"
-            job.progress_percent = 85
+            job.stage_label = (
+                "AI 拆镜完成 · 正在匹配模板动效节奏"
+                if spec.get("generatedBy") == "llm"
+                else "正在匹配参考图色板与模板动效节奏"
+            )
+            job.progress_percent = 65
             db.commit()
-            await asyncio.sleep(delay * 0.8)
+            await asyncio.sleep(delay * (0.45 if use_ai else 1.0))
+
+            job.stage_label = "正在组装可编辑时间轴与实时预览画布"
+            job.progress_percent = 88
+            db.commit()
+            await asyncio.sleep(delay * (0.35 if use_ai else 0.8))
 
             job.scene_spec_json = json.dumps(spec, ensure_ascii=False)
             job.status = "completed"
-            job.stage_label = "制作成功 · 可在线观看并局部修改文字"
+            job.stage_label = (
+                "AI 制作成功 · 可在线观看并局部修改文字"
+                if spec.get("generatedBy") == "llm"
+                else "制作成功 · 可在线观看并局部修改文字"
+            )
             job.progress_percent = 100
             job.finished_at = _utcnow()
             db.commit()

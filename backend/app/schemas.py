@@ -86,16 +86,36 @@ class WorkbenchUploadRequest(BaseModel):
     data_url: str = Field(min_length=20)
 
 
+VideoResolution = Literal["480p", "720p", "1080p"]
+
+
 class WorkbenchJobCreate(BaseModel):
     template_id: WorkbenchTemplateId
     speed_tier: SpeedTier = "fast"
     script_text: str = Field(min_length=2, max_length=4000)
     reference_image_url: str | None = None
     accent_color: str | None = None
+    resolution: VideoResolution = "720p"
+    target_duration: int | None = Field(default=None, ge=6, le=60)
 
 
 class WorkbenchSpecPatch(BaseModel):
     scene_spec: dict[str, Any]
+
+
+class WorkbenchAiScriptRequest(BaseModel):
+    topic: str = Field(min_length=2, max_length=1000)
+    template_id: WorkbenchTemplateId | None = None
+    auto_recommend_template: bool = True
+
+
+class WorkbenchAiScriptOut(BaseModel):
+    script_text: str
+    recommended_template_id: WorkbenchTemplateId
+    recommended_accent: str
+    reason: str
+    generated_by: Literal["llm", "rule"]
+    llm_model: str | None = None
 
 
 class WorkbenchJobOut(BaseModel):

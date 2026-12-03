@@ -256,8 +256,21 @@ export function drawMotionFrame(
   const ctx = canvas.getContext("2d", { alpha: false });
   if (!ctx) return;
 
-  const W = Math.max(1, spec.width || canvas.width);
-  const H = Math.max(1, spec.height || canvas.height);
+  // 统一使用模板逻辑设计坐标系，确保 480p / 720p / 1080p 与低清缩略图均按矢量等比无损缩放
+  const defaultLogicW =
+    spec.aspectRatio === "9:16"
+      ? 720
+      : spec.aspectRatio === "1:1"
+        ? 960
+        : 1280;
+  const defaultLogicH =
+    spec.aspectRatio === "9:16"
+      ? 1280
+      : spec.aspectRatio === "1:1"
+        ? 960
+        : 720;
+  const W = Math.max(1, spec.designWidth || defaultLogicW);
+  const H = Math.max(1, spec.designHeight || defaultLogicH);
   const scaleX = canvas.width / W;
   const scaleY = canvas.height / H;
 

@@ -12,6 +12,7 @@ from urllib.parse import quote
 import httpx
 
 from ..config import settings
+from .llm_client import chat_json, is_llm_configured
 from .storage import storage_service
 
 USER_AGENT = "MotionCopy-FastAPI-Crawler/1.1"
@@ -622,6 +623,30 @@ async def crawl_github_repo(
             or repo.get("description")
             or f"基于 {framework} 构建的开源代码化动效模板。"
         )
+        summarized_by = "rule"
+        final_title = raw_title[:160]
+        final_summary = summary[:220]
+        final_categories = categories
+        final_style_tags = style_tags
+
+        if is_llm_configured():
+            ai_summary = await _summarize_crawled_repo_with_ai(
+                repo_full_name=repo["full_name"],
+                description=repo.get("description") or "",
+                framework=framework,
+                tech_stack=ext_data.get("techStack", []),
+                creative_intent=ext_data.get("creativeIntent") or "",
+                readme_excerpt=readme[:1200],
+            )
+            if ai_summary:
+                final_title = ai_summary.get("title") or final_title
+                final_summary = ai_summary.get("summary") or final_summary
+                if ai_summary.get("categories"):
+                    final_categories = ai_summary["categories"]
+                if ai_summary.get("styleTags"):
+                    final_style_tags = ai_summary["styleTags"]
+                summarized_by = "llm"
+
         lic = (repo.get("license") or {}).get("spdx_id")
         if lic == "NOASSERTION":
             lic = None
@@ -637,14 +662,14 @@ async def crawl_github_repo(
                 "avatarUrl": repo["owner"].get("avatar_url"),
                 "profileUrl": repo["owner"].get("html_url"),
             },
-            "title": raw_title[:160],
+            "title": final_title[:160],
             "originalName": repo["name"],
-            "summary": summary[:220],
+            "summary": final_summary[:220],
             "creativeIntent": ext_data.get("creativeIntent"),
             "framework": framework,
             "techStack": ext_data.get("techStack", []),
-            "categories": categories,
-            "styleTags": style_tags,
+            "categories": final_categories,
+            "styleTags": final_style_tags,
             "aspectRatio": compute_aspect_ratio(ext_data.get("width"), ext_data.get("height")),
             "width": ext_data.get("width"),
             "height": ext_data.get("height"),
@@ -664,16 +689,77 @@ async def crawl_github_repo(
                 "customFonts": ext_data.get("customFonts", []),
             },
             "media": media,
-            "remixPrompt": f"请使用开源动效模板「{raw_title}」（{repo['html_url']}），克隆并验证本地可运行后，将文案与主色抽离为顶部配置常量以方便直接替换。",
+            "remixPrompt": f"请使用开源动效模板「{final_title}」（{repo['html_url']}），克隆并验证本地可运行后，将文案与主色抽离为顶部配置常量以方便直接替换。",
             "commands": {
                 "install": "npm install",
                 "dev": ext_data.get("devCommand"),
                 "render": ext_data.get("renderCommand"),
             },
-            "summarizedBy": "rule",
+            "summarizedBy": summarized_by,
             "repoUpdatedAt": repo.get("pushed_at") or repo.get("updated_at") or now_iso,
             "ingestedAt": now_iso,
         }
+
+
+async def _summarize_crawled_repo_with_ai(
+    *,
+    repo_full_name: str,
+    description: str,
+    framework: str,
+    tech_stack: list[str],
+    creative_intent: str,
+    readme_excerpt: str,
+) -> dict[str, Any] | None:
+    """调用可选 OpenAI 兼容 LLM 为采集的开源动效仓库生成中文标题、卖点摘要与分类标签。"""
+    system_prompt = (
+        "你是 MotionCopy 动效模板库的编辑助手。根据开源动效仓库元数据，输出严格 JSON："
+        '{"title":"12-24字简体中文吸睛标题","summary":"40-90字简体中文卖点与适用场景总结",'
+        '"categories":["从 文字排版、信息图解、界面演示、场景叙事、背景特效 中选1-2个"],'
+        '"styleTags":["2-4个简短中文风格标签"]}。仅输出 JSON。'
+    )
+    user_prompt = json.dumps(
+        {
+            "repo": repo_full_name,
+            "description": description,
+            "framework": framework,
+            "techStack": tech_stack[:8],
+            "creativeIntent": creative_intent,
+            "readmeExcerpt": readme_excerpt,
+        },
+        ensure_ascii=False,
+    )
+    data = await chat_json(
+        system_prompt=system_prompt,
+        user_prompt=user_prompt,
+        temperature=0.3,
+        max_tokens=500,
+    )
+    if not data:
+        return None
+
+    allowed_cats = {"文字排版", "信息图解", "界面演示", "场景叙事", "背景特效"}
+    title = str(data.get("title") or "").strip()[:80]
+    summary = str(data.get("summary") or "").strip()[:220]
+    raw_cats = data.get("categories")
+    cats = (
+        [str(c).strip() for c in raw_cats if str(c).strip() in allowed_cats][:3]
+        if isinstance(raw_cats, list)
+        else []
+    )
+    raw_tags = data.get("styleTags")
+    tags = (
+        [str(t).strip()[:16] for t in raw_tags if str(t).strip()][:5]
+        if isinstance(raw_tags, list)
+        else []
+    )
+    if not title and not summary:
+        return None
+    return {
+        "title": title or None,
+        "summary": summary or None,
+        "categories": cats or None,
+        "styleTags": tags or None,
+    }
 
 
 async def search_github_repos(

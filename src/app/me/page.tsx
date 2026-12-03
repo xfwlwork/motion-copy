@@ -5,6 +5,7 @@ import Link from "next/link";
 import {
   Bookmark,
   CheckCircle2,
+  Clock,
   Coins,
   Copy,
   Crown,
@@ -24,6 +25,11 @@ import { apiFetch } from "@/lib/api-client";
 import { AdminPagination } from "@/components/AdminPagination";
 import { WorkbenchJobModal } from "@/components/WorkbenchJobModal";
 import { WorkbenchThumbPreview } from "@/components/WorkbenchThumbPreview";
+import {
+  formatElapsedDuration,
+  formatFullDateTime,
+  formatRelativeTime,
+} from "@/lib/time-format";
 import type {
   CreditLogRecord,
   RemixDraftRecord,
@@ -444,12 +450,30 @@ export default function MePage() {
                         )}
                       </div>
 
-                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--mc-border)]/60 px-1 pt-2.5">
-                        <div className="font-mono text-[10px] text-[var(--mc-ink-muted)] tabular-nums">
-                          {TIER_LABELS[job.speed_tier]} · -{job.credits_cost}
+                      <div className="mt-3 space-y-2 border-t border-[var(--mc-border)]/60 px-1 pt-2.5">
+                        <div className="flex items-center justify-between gap-2 font-mono text-[10px] text-[var(--mc-ink-muted)] tabular-nums">
+                          <span
+                            title={`创建：${formatFullDateTime(job.created_at)}${job.finished_at ? `\n完成：${formatFullDateTime(job.finished_at)}` : ""}`}
+                            className="inline-flex items-center gap-1 truncate"
+                          >
+                            <Clock className="h-3 w-3 shrink-0" />
+                            {formatRelativeTime(
+                              job.finished_at ?? job.created_at
+                            )}
+                            {(() => {
+                              const elapsed = formatElapsedDuration(
+                                job.started_at,
+                                job.finished_at
+                              );
+                              return elapsed ? ` · ${elapsed}` : "";
+                            })()}
+                          </span>
+                          <span className="shrink-0">
+                            {TIER_LABELS[job.speed_tier]} · -{job.credits_cost}
+                          </span>
                         </div>
 
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center justify-end gap-1.5">
                           {canPlay && (
                             <button
                               type="button"

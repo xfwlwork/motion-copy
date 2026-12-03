@@ -302,6 +302,43 @@ def run_tests() -> None:
             )
             assert conflict_del.status_code == 409, conflict_del.text
 
+            # 9. 验证自定义分辨率(1080p)与目标时长(15s)精确对齐
+            presets_meta = client.get("/api/v1/workbench/presets").json()
+            assert [r["id"] for r in presets_meta["resolutions"]] == [
+                "480p",
+                "720p",
+                "1080p",
+            ]
+            assert any(d["seconds"] == 15 for d in presets_meta["durations"])
+
+            hd_job = client.post(
+                "/api/v1/workbench/jobs",
+                headers=admin_h,
+                json={
+                    "template_id": "popup-quote",
+                    "speed_tier": "turbo",
+                    "script_text": "第一幕测试 1080p 超清分辨率；第二幕验证 15 秒精准时长对齐；第三幕导出矢量无损。",
+                    "resolution": "1080p",
+                    "target_duration": 15,
+                },
+            )
+            assert hd_job.status_code == 202, hd_job.text
+            hd_id = hd_job.json()["id"]
+            hd_done = None
+            for _ in range(40):
+                jr = client.get(f"/api/v1/workbench/jobs/{hd_id}", headers=admin_h)
+                assert jr.status_code == 200
+                hd_done = jr.json()
+                if hd_done["status"] == "completed":
+                    break
+                time.sleep(0.1)
+            assert hd_done is not None and hd_done["status"] == "completed", hd_done
+            hd_spec = hd_done["scene_spec"]
+            assert hd_spec["resolution"] == "1080p", hd_spec
+            assert hd_spec["width"] == 1920 and hd_spec["height"] == 1080, hd_spec
+            assert hd_spec["designWidth"] == 1280 and hd_spec["designHeight"] == 720, hd_spec
+            assert abs(hd_spec["totalDurationSec"] - 15.0) <= 0.15, hd_spec
+
             print("ALL_WORKBENCH_CREDITS_TESTS_PASSED=True")
     finally:
         from app.database import engine

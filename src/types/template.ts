@@ -325,11 +325,29 @@ export interface WorkbenchScene {
   rightText?: string;
 }
 
+export type VideoResolution = "480p" | "720p" | "1080p";
+
+export interface WorkbenchResolutionOption {
+  id: VideoResolution;
+  label: string;
+  desc: string;
+}
+
+export interface WorkbenchDurationOption {
+  id: string;
+  label: string;
+  seconds: number | null;
+}
+
 export interface WorkbenchSceneSpec {
   version: number;
   templateId: WorkbenchTemplateId;
   templateName: string;
   aspectRatio: string;
+  resolution?: VideoResolution;
+  targetDurationSec?: number | null;
+  designWidth?: number;
+  designHeight?: number;
   width: number;
   height: number;
   fps: number;
@@ -338,7 +356,18 @@ export interface WorkbenchSceneSpec {
   watermark: boolean;
   referenceImageUrl: string | null;
   globalTitle: string;
+  generatedBy?: "llm" | "rule";
+  llmModel?: string;
   scenes: WorkbenchScene[];
+}
+
+export interface WorkbenchAiScriptResponse {
+  script_text: string;
+  recommended_template_id: WorkbenchTemplateId;
+  recommended_accent: string;
+  reason: string;
+  generated_by: "llm" | "rule";
+  llm_model: string | null;
 }
 
 export interface WorkbenchJobRecord {

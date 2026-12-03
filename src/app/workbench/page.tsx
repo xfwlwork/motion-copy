@@ -5,13 +5,18 @@ import Link from "next/link";
 import {
   ArrowRight,
   CheckCircle2,
+  Clock,
   Coins,
   Crown,
   ImagePlus,
+  LayoutGrid,
   Loader2,
   Lock,
+  Monitor,
   Play,
   RotateCcw,
+  Sparkles,
+  Timer,
   Trash2,
   Wand2,
   X,
@@ -19,8 +24,12 @@ import {
 } from "lucide-react";
 import type {
   SpeedTier,
+  VideoResolution,
+  WorkbenchAiScriptResponse,
+  WorkbenchDurationOption,
   WorkbenchJobListResponse,
   WorkbenchJobRecord,
+  WorkbenchResolutionOption,
   WorkbenchTemplatePreset,
   WorkbenchTierPreset,
 } from "@/types/template";
@@ -29,12 +38,31 @@ import { useAuth } from "@/contexts/AuthContext";
 import { PresetStagePreview } from "@/components/PresetStagePreview";
 import { WorkbenchJobModal } from "@/components/WorkbenchJobModal";
 import { WorkbenchThumbPreview } from "@/components/WorkbenchThumbPreview";
+import { WorkbenchTemplatePickerModal } from "@/components/WorkbenchTemplatePickerModal";
+import {
+  formatElapsedDuration,
+  formatFullDateTime,
+  formatRelativeTime,
+} from "@/lib/time-format";
 import {
   MembershipGateModal,
   type GateReason,
 } from "@/components/MembershipGateModal";
 
 const RECENT_LIMIT = 6;
+
+const DEFAULT_RESOLUTIONS: WorkbenchResolutionOption[] = [
+  { id: "480p", label: "480p", desc: "轻量快传" },
+  { id: "720p", label: "720p", desc: "标准高清" },
+  { id: "1080p", label: "1080p", desc: "全高清" },
+];
+
+const DEFAULT_DURATIONS: WorkbenchDurationOption[] = [
+  { id: "auto", label: "智能时长", seconds: null },
+  { id: "10", label: "10s", seconds: 10 },
+  { id: "15", label: "15s", seconds: 15 },
+  { id: "30", label: "30s", seconds: 30 },
+];
 
 const STATUS_META: Record<string, { label: string; dot: string }> = {
   queued: { label: "等待中", dot: "bg-sky-500" },
@@ -54,19 +82,32 @@ export default function WorkbenchPage() {
 
   const [templates, setTemplates] = useState<WorkbenchTemplatePreset[]>([]);
   const [tiers, setTiers] = useState<WorkbenchTierPreset[]>([]);
+  const [resolutions, setResolutions] =
+    useState<WorkbenchResolutionOption[]>(DEFAULT_RESOLUTIONS);
+  const [durations, setDurations] =
+    useState<WorkbenchDurationOption[]>(DEFAULT_DURATIONS);
   const [activeJobs, setActiveJobs] = useState<WorkbenchJobRecord[]>([]);
   const [recentJobs, setRecentJobs] = useState<WorkbenchJobRecord[]>([]);
   const [historyTotal, setHistoryTotal] = useState(0);
 
   const [templateId, setTemplateId] =
     useState<WorkbenchTemplatePreset["id"]>("popup-quote");
+  const [templatePickerOpen, setTemplatePickerOpen] = useState(false);
   const [scriptText, setScriptText] = useState("");
   const [speedTier, setSpeedTier] = useState<SpeedTier>("fast");
+  const [resolution, setResolution] = useState<VideoResolution>("720p");
+  const [targetDuration, setTargetDuration] = useState<number | null>(null);
   const [accentColor, setAccentColor] = useState("#2563EB");
   const [refImageUrl, setRefImageUrl] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [aiEnabled, setAiEnabled] = useState(false);
+  const [aiModel, setAiModel] = useState<string | null>(null);
+  const [aiOpen, setAiOpen] = useState(false);
+  const [aiTopic, setAiTopic] = useState("");
+  const [aiAutoRecommend, setAiAutoRecommend] = useState(true);
+  const [aiWriting, setAiWriting] = useState(false);
 
   const [viewingJob, setViewingJob] = useState<WorkbenchJobRecord | null>(null);
 
@@ -86,6 +127,12 @@ export default function WorkbenchPage() {
       setScriptText(job.script_text);
       if (job.accent_color) setAccentColor(job.accent_color);
       setRefImageUrl(job.reference_image_url);
+      if (job.scene_spec?.resolution) {
+        setResolution(job.scene_spec.resolution);
+      }
+      if (job.scene_spec && "targetDurationSec" in job.scene_spec) {
+        setTargetDuration(job.scene_spec.targetDurationSec ?? null);
+      }
       if (
         job.speed_tier === "fast" ||
         user?.membership_tier === "svip"
@@ -110,10 +157,18 @@ export default function WorkbenchPage() {
     apiFetch<{
       templates: WorkbenchTemplatePreset[];
       tiers: WorkbenchTierPreset[];
+      resolutions?: WorkbenchResolutionOption[];
+      durations?: WorkbenchDurationOption[];
+      aiEnabled?: boolean;
+      aiModel?: string | null;
     }>("/workbench/presets")
       .then((res) => {
         setTemplates(res.templates);
         setTiers(res.tiers);
+        if (res.resolutions?.length) setResolutions(res.resolutions);
+        if (res.durations?.length) setDurations(res.durations);
+        setAiEnabled(Boolean(res.aiEnabled));
+        setAiModel(res.aiModel ?? null);
         const target =
           res.templates.find((t) => t.id === tplParam) ?? res.templates[0];
         if (target && !reuseAppliedRef.current && !hasReuseParam) {
@@ -347,6 +402,8 @@ export default function WorkbenchPage() {
           script_text: scriptText.trim(),
           reference_image_url: refImageUrl,
           accent_color: accentColor,
+          resolution,
+          target_duration: targetDuration,
         }),
       });
       setActiveJobs((prev) => [job, ...prev.filter((j) => j.id !== job.id)]);
@@ -385,6 +442,48 @@ export default function WorkbenchPage() {
     }
   }
 
+  async function handleAiWriteScript() {
+    if (!user) {
+      setLoginModalOpen(true);
+      return;
+    }
+    const seed = aiTopic.trim() || scriptText.trim();
+    if (seed.length < 2) {
+      showToast("请输入一句话主题或草稿");
+      return;
+    }
+    setAiWriting(true);
+    try {
+      const res = await apiFetch<WorkbenchAiScriptResponse>(
+        "/workbench/ai-script",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            topic: seed,
+            template_id: templateId,
+            auto_recommend_template: aiAutoRecommend,
+          }),
+        }
+      );
+      setScriptText(res.script_text);
+      if (aiAutoRecommend && res.recommended_template_id) {
+        setTemplateId(res.recommended_template_id);
+        setAccentColor(res.recommended_accent);
+      }
+      setAiOpen(false);
+      setAiTopic("");
+      showToast(
+        res.generated_by === "llm"
+          ? `AI 已生成口播：${res.reason}`
+          : res.reason
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "AI 帮写失败");
+    } finally {
+      setAiWriting(false);
+    }
+  }
+
   return (
     <main className="mx-auto max-w-[1160px] px-5 pb-16 pt-8 sm:px-8">
       {toast && (
@@ -411,6 +510,15 @@ export default function WorkbenchPage() {
         </div>
 
         <div className="flex items-center gap-2 text-xs">
+          {aiEnabled && (
+            <span
+              title={aiModel ? `已接入自定义模型：${aiModel}` : "已启用 AI 智能拆镜"}
+              className="mc-card hidden items-center gap-1.5 rounded-full px-3 py-1.5 font-mono text-[11px] font-semibold text-emerald-600 sm:inline-flex"
+            >
+              <Sparkles className="h-3 w-3" />
+              AI{aiModel ? ` · ${aiModel}` : ""}
+            </span>
+          )}
           {user ? (
             <>
               <span
@@ -440,54 +548,66 @@ export default function WorkbenchPage() {
         </div>
       </header>
 
-      {/* 1. 标准动效 Bento 标本选框 */}
-      <section className="mt-7 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {templates.map((tpl, idx) => {
-          const selected = tpl.id === templateId;
-          const indexCode = String(idx + 1).padStart(2, "0");
-          return (
-            <button
-              key={tpl.id}
-              type="button"
-              onClick={() => {
-                setTemplateId(tpl.id);
-                setAccentColor(tpl.defaultAccent);
-                const trimmed = scriptText.trim();
-                const isSample =
-                  !trimmed ||
-                  templates.some((item) => item.sampleScript.trim() === trimmed);
-                if (isSample) {
-                  setScriptText(tpl.sampleScript);
-                }
-              }}
-              className={`mc-card mc-card-hover group cursor-pointer rounded-[22px] p-3 text-left ${
-                selected ? "ring-2 ring-[var(--mc-ink)]" : ""
-              }`}
-            >
+      {/* 1. 紧凑已选模板条（点击弹出模板选择器，选中后自动收起） */}
+      <section className="mt-6">
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => setTemplatePickerOpen(true)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              setTemplatePickerOpen(true);
+            }
+          }}
+          className="mc-card mc-card-hover group flex cursor-pointer flex-col gap-3 rounded-[22px] p-3 sm:flex-row sm:items-center sm:justify-between sm:p-3.5"
+        >
+          <div className="flex min-w-0 items-center gap-3.5">
+            <div className="w-28 shrink-0 sm:w-32">
               <PresetStagePreview
-                templateId={tpl.id}
-                accentColor={selected ? accentColor : tpl.defaultAccent}
+                templateId={currentTpl?.id ?? templateId}
+                accentColor={accentColor}
               />
-
-              <div className="mt-3 flex items-center justify-between gap-2 px-1">
-                <div className="flex min-w-0 items-center gap-2">
-                  <span className="mc-index-badge shrink-0">{indexCode}</span>
-                  <span className="truncate text-[14px] font-bold tracking-tight">
-                    {tpl.name}
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="mc-index-badge">
+                  {String(
+                    Math.max(
+                      1,
+                      templates.findIndex((t) => t.id === templateId) + 1
+                    )
+                  ).padStart(2, "0")}
+                </span>
+                <span className="truncate text-sm font-extrabold tracking-tight sm:text-base">
+                  {currentTpl?.name ?? "选择动效模板"}
+                </span>
+                {currentTpl && (
+                  <span className="rounded-full bg-[var(--mc-surface-muted)] px-2 py-0.5 font-mono text-[10px] font-medium text-[var(--mc-ink-muted)]">
+                    {currentTpl.category} · {currentTpl.aspectRatio}
                   </span>
-                </div>
-                {selected && (
-                  <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--mc-signal)]" />
                 )}
               </div>
+              {currentTpl && (
+                <p className="mt-1 line-clamp-1 text-xs text-[var(--mc-ink-muted)]">
+                  {currentTpl.description}
+                </p>
+              )}
+            </div>
+          </div>
 
-              <div className="mt-1 flex items-center justify-between px-1 text-[11px] text-[var(--mc-ink-muted)]">
-                <span>{tpl.category}</span>
-                <span className="font-mono tabular-nums">{tpl.aspectRatio}</span>
-              </div>
-            </button>
-          );
-        })}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setTemplatePickerOpen(true);
+            }}
+            className="inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-full border border-[var(--mc-border)] bg-[var(--mc-surface)] px-4 py-2 text-xs font-semibold text-[var(--mc-ink)] transition group-hover:border-[var(--mc-ink)]"
+          >
+            <LayoutGrid className="h-3.5 w-3.5" />
+            切换模板（{templates.length || 7}）
+          </button>
+        </div>
       </section>
 
       {/* 2. 极简创作输入盒 + 三档通道 */}
@@ -501,17 +621,73 @@ export default function WorkbenchPage() {
             value={scriptText}
             onChange={(e) => setScriptText(e.target.value)}
             placeholder="输入口播文案或 SRT 字幕…"
-            className="w-full resize-none bg-transparent pr-14 text-sm leading-relaxed text-[var(--mc-ink)] placeholder:text-[var(--mc-ink-muted)] focus:outline-none"
+            className="w-full resize-none bg-transparent pr-32 text-sm leading-relaxed text-[var(--mc-ink)] placeholder:text-[var(--mc-ink-muted)] focus:outline-none"
           />
 
-          {currentTpl && (
+          <div className="absolute right-3 top-3 flex items-center gap-1.5">
             <button
               type="button"
-              onClick={() => setScriptText(currentTpl.sampleScript)}
-              className="absolute right-3 top-3 cursor-pointer rounded-lg bg-[var(--mc-surface)] px-2 py-1 text-[11px] font-medium text-[var(--mc-ink-muted)] transition hover:text-[var(--mc-ink)]"
+              onClick={() => setAiOpen((v) => !v)}
+              className={`inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+                aiOpen
+                  ? "bg-[var(--mc-ink)] text-[var(--mc-surface)]"
+                  : "bg-[var(--mc-surface)] text-[var(--mc-ink)] hover:opacity-85"
+              }`}
             >
-              示例
+              <Sparkles className="h-3 w-3 text-amber-500" />
+              AI 帮写
             </button>
+            {currentTpl && (
+              <button
+                type="button"
+                onClick={() => setScriptText(currentTpl.sampleScript)}
+                className="cursor-pointer rounded-lg bg-[var(--mc-surface)] px-2 py-1 text-[11px] font-medium text-[var(--mc-ink-muted)] transition hover:text-[var(--mc-ink)]"
+              >
+                示例
+              </button>
+            )}
+          </div>
+
+          {aiOpen && (
+            <div className="mt-2.5 flex flex-col gap-2 rounded-2xl border border-[var(--mc-border)] bg-[var(--mc-surface)] p-3 sm:flex-row sm:items-center">
+              <input
+                type="text"
+                value={aiTopic}
+                onChange={(e) => setAiTopic(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    void handleAiWriteScript();
+                  }
+                }}
+                placeholder="输入一句主题（留空则直接润色当前口播文案）…"
+                className="min-w-0 flex-1 bg-transparent text-xs text-[var(--mc-ink)] placeholder:text-[var(--mc-ink-muted)] focus:outline-none"
+              />
+              <div className="flex shrink-0 items-center justify-between gap-2.5 sm:justify-end">
+                <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-[var(--mc-ink-muted)]">
+                  <input
+                    type="checkbox"
+                    checked={aiAutoRecommend}
+                    onChange={(e) => setAiAutoRecommend(e.target.checked)}
+                    className="accent-[var(--mc-ink)]"
+                  />
+                  自动选模板
+                </label>
+                <button
+                  type="button"
+                  disabled={aiWriting}
+                  onClick={() => void handleAiWriteScript()}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[var(--mc-ink)] px-3.5 py-1.5 text-[11px] font-semibold text-[var(--mc-surface)] disabled:opacity-50"
+                >
+                  {aiWriting ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <Sparkles className="h-3 w-3" />
+                  )}
+                  生成口播
+                </button>
+              </div>
+            </div>
           )}
 
           <div className="mt-2 flex flex-wrap items-center justify-between gap-2 pt-2">
@@ -571,6 +747,55 @@ export default function WorkbenchPage() {
                   className="sr-only"
                 />
               </label>
+
+              {/* 分辨率选择 */}
+              <div
+                className="inline-flex items-center gap-1 rounded-full bg-[var(--mc-surface)] px-2.5 py-1 text-xs"
+                title="输出视频分辨率"
+              >
+                <Monitor className="h-3.5 w-3.5 text-[var(--mc-ink-muted)]" />
+                <select
+                  value={resolution}
+                  onChange={(e) =>
+                    setResolution(e.target.value as VideoResolution)
+                  }
+                  aria-label="选择分辨率"
+                  className="cursor-pointer bg-transparent font-mono text-[11px] font-semibold text-[var(--mc-ink)] focus:outline-none"
+                >
+                  {resolutions.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* 目标时长选择 */}
+              <div
+                className="inline-flex items-center gap-1 rounded-full bg-[var(--mc-surface)] px-2.5 py-1 text-xs"
+                title="目标视频时长"
+              >
+                <Timer className="h-3.5 w-3.5 text-[var(--mc-ink-muted)]" />
+                <select
+                  value={targetDuration === null ? "auto" : String(targetDuration)}
+                  onChange={(e) =>
+                    setTargetDuration(
+                      e.target.value === "auto" ? null : Number(e.target.value)
+                    )
+                  }
+                  aria-label="选择目标时长"
+                  className="cursor-pointer bg-transparent font-mono text-[11px] font-semibold text-[var(--mc-ink)] focus:outline-none"
+                >
+                  {durations.map((opt) => (
+                    <option
+                      key={opt.id}
+                      value={opt.seconds === null ? "auto" : String(opt.seconds)}
+                    >
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
 
             <span className="font-mono text-[11px] text-[var(--mc-ink-muted)] tabular-nums">
@@ -666,6 +891,13 @@ export default function WorkbenchPage() {
                           </span>
                           <span className="font-mono text-[11px] text-[var(--mc-ink-muted)]">
                             {TIER_LABELS[job.speed_tier]} · -{job.credits_cost}
+                          </span>
+                          <span
+                            title={`提交时间：${formatFullDateTime(job.created_at)}`}
+                            className="inline-flex items-center gap-1 font-mono text-[10px] text-[var(--mc-ink-muted)] tabular-nums"
+                          >
+                            <Clock className="h-3 w-3" />
+                            {formatRelativeTime(job.created_at)}
                           </span>
                         </div>
                         <p className="mt-0.5 line-clamp-1 text-xs text-[var(--mc-ink-muted)]">
@@ -769,12 +1001,33 @@ export default function WorkbenchPage() {
                       </p>
                     </div>
 
-                    <div className="mt-3 flex items-center justify-between gap-2 border-t border-[var(--mc-border)]/60 px-1 pt-2.5">
-                      <span className="font-mono text-[10px] text-[var(--mc-ink-muted)] tabular-nums">
-                        {TIER_LABELS[job.speed_tier]} · -{job.credits_cost}
-                      </span>
+                    <div className="mt-3 space-y-2 border-t border-[var(--mc-border)]/60 px-1 pt-2.5">
+                      <div className="flex items-center justify-between gap-2 font-mono text-[10px] text-[var(--mc-ink-muted)] tabular-nums">
+                        <span
+                          title={`创建：${formatFullDateTime(job.created_at)}${job.finished_at ? `\n完成：${formatFullDateTime(job.finished_at)}` : ""}`}
+                          className="inline-flex items-center gap-1 truncate"
+                        >
+                          <Clock className="h-3 w-3 shrink-0" />
+                          {formatRelativeTime(job.finished_at ?? job.created_at)}
+                          {(() => {
+                            const elapsed = formatElapsedDuration(
+                              job.started_at,
+                              job.finished_at
+                            );
+                            return elapsed ? ` · ${elapsed}` : "";
+                          })()}
+                        </span>
+                        <span className="inline-flex shrink-0 items-center gap-1.5">
+                          {TIER_LABELS[job.speed_tier]} · -{job.credits_cost}
+                          {job.scene_spec?.generatedBy === "llm" && (
+                            <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-bold text-emerald-600">
+                              AI
+                            </span>
+                          )}
+                        </span>
+                      </div>
 
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center justify-end gap-1.5">
                         {canPlay && (
                           <button
                             type="button"
@@ -832,6 +1085,27 @@ export default function WorkbenchPage() {
           </div>
         )}
       </section>
+
+      {/* 模板选择器弹窗（选中后自动关闭） */}
+      <WorkbenchTemplatePickerModal
+        open={templatePickerOpen}
+        templates={templates}
+        selectedId={templateId}
+        accentColor={accentColor}
+        onSelect={(tpl) => {
+          setTemplateId(tpl.id);
+          setAccentColor(tpl.defaultAccent);
+          const trimmed = scriptText.trim();
+          const isSample =
+            !trimmed ||
+            templates.some((item) => item.sampleScript.trim() === trimmed);
+          if (isSample) {
+            setScriptText(tpl.sampleScript);
+          }
+          showToast(`已切换模板：${tpl.name}`);
+        }}
+        onClose={() => setTemplatePickerOpen(false)}
+      />
 
       {/* 在线预览 + 局部改字弹窗（按需拉取完整 scene_spec） */}
       <WorkbenchJobModal

@@ -109,7 +109,22 @@ npm run dev
 
 ## 环境变量说明
 
-### 后端（`backend/.env`）
+环境变量按职责拆分为两份文件，**不再重复配置**：
+
+### 根目录（本地 `.env.local` / Docker `.env`）—— 前端连接与共享外部凭据
+
+AI 模型与 GitHub Token 为全项目共享凭据，**只需在此处填写一次**，Next.js、离线脚本与 FastAPI 后端会自动共用。
+
+| 变量名 | 默认值 | 说明 |
+| :--- | :--- | :--- |
+| `BACKEND_ORIGIN` | `http://127.0.0.1:8000` | FastAPI 后端地址（Docker 场景下为 `http://backend:8000`） |
+| `LLM_API_BASE_URL` | `https://api.openai.com/v1` | OpenAI 兼容模型接口地址（供工作台 AI 拆镜、AI 帮写与仓库自动总结使用） |
+| `LLM_API_KEY` | *(留空)* | 可选，OpenAI 兼容接口密钥；留空时自动降级为确定性规则引擎 |
+| `LLM_MODEL` | `gpt-4o-mini` | 模型名称 |
+| `LLM_TIMEOUT_SECONDS` | `25` | 后端模型调用超时时间（秒） |
+| `GITHUB_TOKEN` | *(留空)* | 可选 GitHub Token，提高前后端公开仓库采集与搜索 API 速率上限 |
+
+### 后端（`backend/.env`）—— 仅限数据库、鉴权与存储
 
 | 变量名 | 默认值 | 说明 |
 | :--- | :--- | :--- |
@@ -119,7 +134,6 @@ npm run dev
 | `CORS_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | 允许跨域的前端域名，多个用英文逗号分隔 |
 | `ALLOW_PUBLIC_ADMIN_BOOTSTRAP` | `true` | **公网部署强烈建议设为 `false`**，防止首位公开注册被抢占管理员 |
 | `SEED_ADMIN_PASSWORD` | *(留空)* | 首次启动且无管理员时预置管理员密码（配合 `SEED_ADMIN_USERNAME` / `SEED_ADMIN_EMAIL`） |
-| `GITHUB_TOKEN` | *(留空)* | 可选 GitHub Token，提高公开仓库采集 API 速率上限 |
 | `UPLOADS_DIR` | `public/uploads` | 本地参考图上传存储目录（`STORAGE_BACKEND=local` 时生效） |
 | `STORAGE_BACKEND` | `local` | 媒体存储后端：`local`（本地磁盘）或 `s3`（原生 SigV4 兼容 **MinIO / Cloudflare R2 / 阿里云 OSS / 腾讯云 COS / AWS S3**） |
 | `S3_ENDPOINT_URL` | *(留空)* | S3 兼容端点地址（如 MinIO `http://127.0.0.1:9000` 或 R2/OSS 端点） |
@@ -127,13 +141,6 @@ npm run dev
 | `S3_ACCESS_KEY` / `S3_SECRET_KEY` | *(留空)* | 对象存储访问密钥 |
 | `S3_PUBLIC_BASE_URL` | *(留空)* | 返回给前端的公开访问或 CDN 域名前缀（工作台参考图导出需在 Bucket 开启 CORS） |
 | `S3_FORCE_PATH_STYLE` | `true` | MinIO / R2 建议 `true`（Path-Style）；阿里云 OSS / AWS S3 虚拟主机风格可设为 `false` |
-
-### 前端（`.env.local`）
-
-| 变量名 | 默认值 | 说明 |
-| :--- | :--- | :--- |
-| `BACKEND_ORIGIN` | `http://127.0.0.1:8000` | FastAPI 后端地址（Docker 场景下为 `http://backend:8000`） |
-| `LLM_API_KEY` | *(留空)* | 可选，OpenAI 兼容接口密钥，用于 CLI 采集脚本生成摘要 |
 
 ---
 

@@ -1,10 +1,15 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Loader2, Save, X } from "lucide-react";
+import { Clock, Loader2, Save, X } from "lucide-react";
 import type { WorkbenchJobRecord, WorkbenchSceneSpec } from "@/types/template";
 import { apiFetch } from "@/lib/api-client";
 import { MotionCanvasPlayer } from "@/components/MotionCanvasPlayer";
+import {
+  formatElapsedDuration,
+  formatFullDateTime,
+  formatRelativeTime,
+} from "@/lib/time-format";
 
 interface WorkbenchJobModalProps {
   jobId: number | null;
@@ -167,14 +172,36 @@ export function WorkbenchJobModal({
         className="mc-card flex max-h-[92vh] w-full max-w-[1080px] flex-col overflow-hidden rounded-[26px] text-[var(--mc-ink)] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b border-[var(--mc-border)]/70 px-6 py-4">
-          <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--mc-border)]/70 px-6 py-4">
+          <div className="flex flex-wrap items-center gap-2.5">
             <span className="mc-index-badge">
               {String(jobId).padStart(2, "0")}
             </span>
             <h3 className="text-sm font-bold">
               {editingSpec?.templateName ?? job?.template_name ?? "加载作品中..."}
             </h3>
+            {editingSpec && (
+              <span className="rounded-full bg-[var(--mc-surface-muted)] px-2.5 py-0.5 font-mono text-[10px] font-medium text-[var(--mc-ink-muted)] tabular-nums">
+                {editingSpec.resolution ?? "720p"} · {editingSpec.width}×
+                {editingSpec.height} · {editingSpec.totalDurationSec.toFixed(1)}s
+              </span>
+            )}
+            {job?.created_at && (
+              <span
+                title={`创建时间：${formatFullDateTime(job.created_at)}${job.finished_at ? `\n完成时间：${formatFullDateTime(job.finished_at)}` : ""}`}
+                className="inline-flex items-center gap-1 font-mono text-[11px] text-[var(--mc-ink-muted)] tabular-nums"
+              >
+                <Clock className="h-3 w-3" />
+                {formatRelativeTime(job.finished_at ?? job.created_at)}
+                {(() => {
+                  const elapsed = formatElapsedDuration(
+                    job.started_at,
+                    job.finished_at
+                  );
+                  return elapsed ? ` · 耗时 ${elapsed}` : "";
+                })()}
+              </span>
+            )}
           </div>
           <div className="flex items-center gap-2">
             {editingSpec && (

@@ -8,7 +8,7 @@ import re
 import uuid
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
@@ -19,17 +19,23 @@ from ..database import SessionLocal, get_db
 from ..models import CreditLog, User, WorkbenchJob
 from ..schemas import (
     CreditLogOut,
+    WorkbenchAiScriptOut,
+    WorkbenchAiScriptRequest,
     WorkbenchJobCreate,
     WorkbenchJobListOut,
     WorkbenchJobOut,
     WorkbenchSpecPatch,
     WorkbenchUploadRequest,
 )
+from ..services.llm_client import is_llm_configured
 from ..services.storage import storage_service
 from ..services.workbench_engine import (
+    DURATION_OPTIONS,
+    RESOLUTION_OPTIONS,
     SPEED_TIER_CONFIG,
     WORKBENCH_TEMPLATES,
     adjust_user_credits,
+    generate_ai_script,
     max_concurrency_for_user,
     workbench_engine,
 )
@@ -82,11 +88,30 @@ def _serialize_job(job: WorkbenchJob, *, include_spec: bool = True) -> Workbench
 
 @router.get("/presets")
 def get_workbench_presets():
-    """返回标准可在线生成模板与三档通道配置"""
+    """返回标准可在线生成模板、三档通道、分辨率与时长配置以及当前 AI 引擎启用状态"""
+    ai_enabled = is_llm_configured()
     return {
         "templates": list(WORKBENCH_TEMPLATES.values()),
         "tiers": list(SPEED_TIER_CONFIG.values()),
+        "resolutions": RESOLUTION_OPTIONS,
+        "durations": DURATION_OPTIONS,
+        "aiEnabled": ai_enabled,
+        "aiModel": settings.LLM_MODEL if ai_enabled else None,
     }
+
+
+@router.post("/ai-script", response_model=WorkbenchAiScriptOut)
+async def create_workbench_ai_script(
+    payload: WorkbenchAiScriptRequest,
+    _user: User = Depends(get_current_user),
+):
+    """AI 帮写口播文案并智能推荐适配模板与主题色（不消耗积分，未配模型时自动规则兜底）"""
+    result = await generate_ai_script(
+        topic=payload.topic,
+        template_id=payload.template_id,
+        auto_recommend_template=payload.auto_recommend_template,
+    )
+    return WorkbenchAiScriptOut(**result)
 
 
 @router.post("/upload")
@@ -222,7 +247,12 @@ async def create_workbench_job(
     db.commit()
     db.refresh(job)
 
-    workbench_engine.enqueue(job.id, job.priority)
+    workbench_engine.enqueue(
+        job.id,
+        job.priority,
+        resolution=payload.resolution,
+        target_duration=payload.target_duration,
+    )
     return _serialize_job(job)
 
 
@@ -364,34 +394,40 @@ def update_workbench_job_spec(
 @router.get("/jobs/{job_id}/stream")
 async def stream_workbench_job(
     job_id: int,
+    request: Request,
     user: User = Depends(get_current_user),
 ):
     """SSE 实时推送单个制作任务的状态（等待中 → 制作中 → 制作成功）"""
 
     async def event_gen():
         last_sig = ""
-        for _ in range(180):
-            db = SessionLocal()
-            try:
-                job = (
-                    db.query(WorkbenchJob)
-                    .filter(WorkbenchJob.id == job_id, WorkbenchJob.user_id == user.id)
-                    .first()
-                )
-                if not job:
-                    yield f"event: error\ndata: {json.dumps({'detail': '任务不存在'}, ensure_ascii=False)}\n\n"
+        try:
+            for _ in range(180):
+                if await request.is_disconnected():
                     return
-                out = _serialize_job(job)
-                sig = f"{out.status}:{out.progress_percent}:{out.queue_position}:{out.stage_label}"
-                if sig != last_sig:
-                    last_sig = sig
-                    yield f"event: progress\ndata: {json.dumps(out.model_dump(mode='json'), ensure_ascii=False)}\n\n"
-                if out.status in ("completed", "failed"):
-                    yield f"event: done\ndata: {json.dumps(out.model_dump(mode='json'), ensure_ascii=False)}\n\n"
-                    return
-            finally:
-                db.close()
-            await asyncio.sleep(0.4)
+                db = SessionLocal()
+                try:
+                    job = (
+                        db.query(WorkbenchJob)
+                        .filter(WorkbenchJob.id == job_id, WorkbenchJob.user_id == user.id)
+                        .first()
+                    )
+                    if not job:
+                        yield f"event: error\ndata: {json.dumps({'detail': '任务不存在'}, ensure_ascii=False)}\n\n"
+                        return
+                    out = _serialize_job(job)
+                    sig = f"{out.status}:{out.progress_percent}:{out.queue_position}:{out.stage_label}"
+                    if sig != last_sig:
+                        last_sig = sig
+                        yield f"event: progress\ndata: {json.dumps(out.model_dump(mode='json'), ensure_ascii=False)}\n\n"
+                    if out.status in ("completed", "failed"):
+                        yield f"event: done\ndata: {json.dumps(out.model_dump(mode='json'), ensure_ascii=False)}\n\n"
+                        return
+                finally:
+                    db.close()
+                await asyncio.sleep(0.4)
+        except asyncio.CancelledError:
+            return
 
     return StreamingResponse(
         event_gen(),

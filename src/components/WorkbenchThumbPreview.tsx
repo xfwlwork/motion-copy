@@ -246,9 +246,10 @@ export function WorkbenchThumbPreview({
         </span>
       )}
 
-      {/* 右下角画幅与时长胶囊 */}
+      {/* 右下角分辨率、画幅与时长胶囊 */}
       {spec && status === "completed" && (
         <span className="pointer-events-none absolute bottom-2 right-2 z-20 rounded-full bg-black/65 px-2 py-0.5 font-mono text-[10px] font-medium text-white/95 tabular-nums backdrop-blur-xs">
+          {spec.resolution ? `${spec.resolution} · ` : ""}
           {spec.aspectRatio} · {totalDur.toFixed(1)}s
         </span>
       )}
