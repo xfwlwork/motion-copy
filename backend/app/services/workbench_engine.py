@@ -48,6 +48,54 @@ WORKBENCH_TEMPLATES: dict[str, dict[str, Any]] = {
         "description": "适配抖音/小红书/视频号 9:16 竖屏节奏，大字动态入场 + 关键词高亮框，支持叠加参考图氛围底衬。",
         "sampleScript": "做短视频最怕前 3 秒留不住人！与其花 2 小时在剪辑软件里手动 K 关键帧，不如直接选好标准动效模板，贴入口播文本一键出片，改字还能秒级生效。",
     },
+    "split-comparison": {
+        "id": "split-comparison",
+        "name": "双栏对比卡片",
+        "category": "信息图解",
+        "aspectRatio": "16:9",
+        "width": 1280,
+        "height": 720,
+        "fps": 30,
+        "defaultAccent": "#10B981",
+        "description": "自动识别口播中的新旧方案与观点反差，生成左右双栏对撞卡片 + 中央 VS 脉冲徽章，适合评测与避坑口播。",
+        "sampleScript": "传统剪辑需要逐帧手调 2 小时，而标准动效模板只需 30 秒直接出片；以前改一个错别字就得重新导出整条工程，现在在线改字毫秒级实时生效；过去非专业设计很难做出统一质感，如今选好配色一键锁定品牌视觉。",
+    },
+    "story-timeline": {
+        "id": "story-timeline",
+        "name": "演进节点时间轴",
+        "category": "场景叙事",
+        "aspectRatio": "16:9",
+        "width": 1280,
+        "height": 720,
+        "fps": 30,
+        "defaultAccent": "#6366F1",
+        "description": "自动提取口播中的年份、步骤与阶段节点，生成横向光束推进的时间轴动效，适合产品路线图与教程拆解。",
+        "sampleScript": "第一步：明确核心观点，将冗长脚本精简为 3 到 5 句高密度表达；第二步：挑选契合情绪的动效模板与主题色板；第三步：贴入口播文案并一键生成结构化分镜；第四步：在线微调文字并导出 MP4 或 GIF 直接发布。",
+    },
+    "audiogram-wave": {
+        "id": "audiogram-wave",
+        "name": "播客声波字幕卡",
+        "category": "文字排版",
+        "aspectRatio": "1:1",
+        "width": 960,
+        "height": 960,
+        "fps": 30,
+        "defaultAccent": "#EC4899",
+        "description": "1:1 方形播客切片专属画幅，旋转唱片封面 + 32 柱对称动态声波 + 逐句高亮字幕，支持上传封面参考图。",
+        "sampleScript": "好内容值得被更多人听见，一段 30 秒的精华音频配上律动声波，完播率能直接翻倍。无论是播客金句切片，还是每日知识早报，都能一键生成高质感方形视觉卡。",
+    },
+    "pixel-dialogue": {
+        "id": "pixel-dialogue",
+        "name": "像素角色对话框",
+        "category": "场景叙事",
+        "aspectRatio": "16:9",
+        "width": 1280,
+        "height": 720,
+        "fps": 24,
+        "defaultAccent": "#22D3EE",
+        "description": "复古 16-bit 像素夜空舞台 + 眨眼张嘴的像素角色 + RPG 打字机对话框，适合段子、日记与科普小剧场。",
+        "sampleScript": "小像素：听说你还在通宵给视频手动加动画？助手：早就不用啦，现在贴一段对话就能自动生成像素小剧场！小像素：而且角色会跟着文字节奏眨眼说话，导出 GIF 发群里超有意思。",
+    },
 }
 
 SPEED_TIER_CONFIG: dict[str, dict[str, Any]] = {
@@ -146,6 +194,47 @@ def _smart_split_headline_subtitle(text: str) -> tuple[str, str]:
     return clean[:cut].strip(), clean[cut:].strip()[:56]
 
 
+def _split_comparison_pair(text: str) -> tuple[str, str]:
+    """将单幕对比文案智能拆成左栏（旧方案/痛点）与右栏（新方案/结论）"""
+    clean = re.sub(r"\s+", " ", text).strip()
+    # 优先匹配显式对比连接词
+    for pat in (
+        r"\s*(?:vs\.?|VS\.?|对比|相比|而现在|但是现在|但现在|不如|而不是)\s*",
+        r"[，,]\s*(?:而|但是|但|现在|如今|反而|结果|其实|相比之下)\s*",
+        r"[，,、]+",
+    ):
+        parts = re.split(pat, clean, maxsplit=1)
+        if len(parts) == 2 and parts[0].strip() and parts[1].strip():
+            return parts[0].strip()[:44], parts[1].strip()[:44]
+    head, sub = _smart_split_headline_subtitle(clean)
+    if sub:
+        return head[:44], sub[:44]
+    mid = max(1, len(clean) // 2)
+    return clean[:mid].strip()[:44], clean[mid:].strip()[:44] or clean[:44]
+
+
+def _extract_timeline_tag(text: str, idx: int) -> tuple[str, str]:
+    """提取时间轴节点标签（如 2024 / 第一步 / Step 1 / Q1）并返回去除前缀后的正文"""
+    clean = re.sub(r"\s+", " ", text).strip()
+    m = re.match(
+        r"^(第[一二三四五六七八九十\d]+[步阶段幕章节]|(?:STEP|Step|Phase|DAY|Day|Q)\s*\d+|\d{4}\s*年?(?:\d{1,2}月)?|\d{1,2}\s*月)\s*[：:、，,\-\s]*(.+)$",
+        clean,
+    )
+    if m and m.group(2).strip():
+        return m.group(1).strip()[:12], m.group(2).strip()
+    return f"STEP 0{idx + 1}" if idx < 9 else f"STEP {idx + 1}", clean
+
+
+def _extract_speaker_and_line(text: str, idx: int) -> tuple[str, str]:
+    """提取像素对话框角色名与台词，支持 '角色：台词' 语法"""
+    clean = re.sub(r"\s+", " ", text).strip()
+    m = re.match(r"^([^\s：:，,。！？!?]{1,8})\s*[：:]\s*(.+)$", clean)
+    if m and m.group(2).strip():
+        return m.group(1).strip(), m.group(2).strip()
+    default_speaker = "小像素" if idx % 2 == 0 else "助手"
+    return default_speaker, clean
+
+
 def build_scene_spec_from_script(
     template_id: str,
     script_text: str,
@@ -194,29 +283,63 @@ def build_scene_spec_from_script(
     max_metric = max((v for _, v in extracted_metrics), default=100.0) or 100.0
 
     scenes: list[dict[str, Any]] = []
-    sec_per_scene = 3.2 if template_id == "popup-quote" else 2.6
+    duration_map = {
+        "popup-quote": 3.2,
+        "split-comparison": 3.2,
+        "story-timeline": 3.0,
+        "audiogram-wave": 3.0,
+        "pixel-dialogue": 3.4,
+    }
+    sec_per_scene = duration_map.get(template_id, 2.6)
     cursor = 0.0
 
     for idx, text in enumerate(chunks):
         metric_val, raw_num = extracted_metrics[idx]
         # 动态映射到 28% ~ 100%，保留真实大小比例且不贴底
         metric_pct = max(28, min(100, round(28 + (raw_num / max_metric) * 72)))
-        headline, subtitle = _smart_split_headline_subtitle(text)
+        kicker = f"0{idx + 1}" if idx < 9 else f"{idx + 1}"
+        body_text = text
+        extra_fields: dict[str, Any] = {}
 
-        scenes.append(
-            {
-                "id": f"scene-{idx + 1}",
-                "index": idx + 1,
-                "startSec": round(cursor, 2),
-                "durationSec": sec_per_scene,
-                "kicker": f"0{idx + 1}" if idx < 9 else f"{idx + 1}",
-                "headline": headline,
-                "subtitle": subtitle,
-                "highlight": metric_val if template_id == "data-pulse" else headline[:6],
-                "metricValue": metric_val,
-                "metricPercent": metric_pct,
+        if template_id == "split-comparison":
+            left_text, right_text = _split_comparison_pair(text)
+            headline = right_text
+            subtitle = left_text
+            extra_fields = {
+                "leftLabel": "BEFORE · 传统方式",
+                "leftText": left_text,
+                "rightLabel": "AFTER · 推荐方案",
+                "rightText": right_text,
             }
-        )
+            kicker = f"VS 0{idx + 1}" if idx < 9 else f"VS {idx + 1}"
+        elif template_id == "story-timeline":
+            tag, body_text = _extract_timeline_tag(text, idx)
+            kicker = tag
+            headline, subtitle = _smart_split_headline_subtitle(body_text)
+        elif template_id == "audiogram-wave":
+            kicker = f"EP.0{idx + 1}" if idx < 9 else f"EP.{idx + 1}"
+            headline, subtitle = _smart_split_headline_subtitle(body_text)
+        elif template_id == "pixel-dialogue":
+            speaker, line = _extract_speaker_and_line(text, idx)
+            kicker = speaker
+            headline, subtitle = _smart_split_headline_subtitle(line)
+        else:
+            headline, subtitle = _smart_split_headline_subtitle(body_text)
+
+        scene_item: dict[str, Any] = {
+            "id": f"scene-{idx + 1}",
+            "index": idx + 1,
+            "startSec": round(cursor, 2),
+            "durationSec": sec_per_scene,
+            "kicker": kicker,
+            "headline": headline,
+            "subtitle": subtitle,
+            "highlight": metric_val if template_id == "data-pulse" else headline[:6],
+            "metricValue": metric_val,
+            "metricPercent": metric_pct,
+        }
+        scene_item.update(extra_fields)
+        scenes.append(scene_item)
         cursor += sec_per_scene
 
     return {

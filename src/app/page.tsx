@@ -89,7 +89,7 @@ export default function HomePage() {
             </Link>
           </div>
 
-          <div className="mt-3 grid gap-4 sm:grid-cols-3">
+          <div className="mt-3 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {presets.map((tpl, idx) => (
               <Link
                 key={tpl.id}

@@ -12,6 +12,7 @@ from ..auth import (
     serialize_user,
     verify_password,
 )
+from ..config import settings
 from ..database import get_db
 from ..models import CreditLog, User
 from ..schemas import (
@@ -49,9 +50,14 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
             detail="用户名或邮箱已被占用",
         )
 
-    # 系统尚无任何管理员时，首个注册用户自动成为超级管理员；后续注册均为普通创作者
+    # 系统尚无任何管理员且允许公网首号初始化时，首个注册用户自动成为超级管理员；
+    # 公网生产部署建议设置 ALLOW_PUBLIC_ADMIN_BOOTSTRAP=false 并配合 SEED_ADMIN_PASSWORD 初始化管理员。
     has_admin = db.query(User).filter(User.role == "admin").first() is not None
-    role = "user" if has_admin else "admin"
+    role = (
+        "admin"
+        if (not has_admin and settings.ALLOW_PUBLIC_ADMIN_BOOTSTRAP)
+        else "user"
+    )
     init_tier = "svip" if role == "admin" else "free"
     init_credits = 500 if role == "admin" else 50
 

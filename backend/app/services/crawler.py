@@ -12,6 +12,7 @@ from urllib.parse import quote
 import httpx
 
 from ..config import settings
+from .storage import storage_service
 
 USER_AGENT = "MotionCopy-FastAPI-Crawler/1.1"
 MAX_MEDIA_BYTES = 12 * 1024 * 1024
@@ -419,7 +420,6 @@ async def _capture_media(
         push(m.group(1), 74 if m.group(1).lower().endswith(".gif") else 48)
 
     candidates.sort(key=lambda x: x[0], reverse=True)
-    settings.PUBLIC_MEDIA_DIR.mkdir(parents=True, exist_ok=True)
 
     for _, url in candidates[:6]:
         try:
@@ -458,17 +458,24 @@ async def _capture_media(
 
             ext, kind = ext_kind
             fname = f"{slug}{ext}"
-            (settings.PUBLIC_MEDIA_DIR / fname).write_bytes(buf)
+            stored = await storage_service.save_bytes_async(
+                "media", fname, buf, content_type=ct or None
+            )
             dims = _probe_image_dimensions(buf, ext) if kind != "video" else None
+            storage_note = (
+                "已由 FastAPI 采集器自动转存至对象存储（S3/OSS/MinIO）。"
+                if stored.backend == "s3"
+                else "已由 FastAPI 采集器自动缓存至本地。"
+            )
             return {
                 "status": "ready",
                 "kind": kind,
-                "localPath": f"/media/{fname}",
+                "localPath": stored.url,
                 "sourceUrl": url,
                 "width": dims[0] if dims else None,
                 "height": dims[1] if dims else None,
                 "renderCommand": render_command,
-                "note": "已由 FastAPI 采集器自动缓存至本地。",
+                "note": storage_note,
             }
         except Exception:
             continue

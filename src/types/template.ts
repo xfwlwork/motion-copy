@@ -274,8 +274,17 @@ export interface CreditLogRecord {
   created_at: string;
 }
 
+export type WorkbenchTemplateId =
+  | "popup-quote"
+  | "data-pulse"
+  | "tiktok-kinetic"
+  | "split-comparison"
+  | "story-timeline"
+  | "audiogram-wave"
+  | "pixel-dialogue";
+
 export interface WorkbenchTemplatePreset {
-  id: "popup-quote" | "data-pulse" | "tiktok-kinetic";
+  id: WorkbenchTemplateId;
   name: string;
   category: string;
   aspectRatio: string;
@@ -309,11 +318,16 @@ export interface WorkbenchScene {
   highlight: string;
   metricValue: string;
   metricPercent: number;
+  /** split-comparison 双栏对比专用可选字段 */
+  leftLabel?: string;
+  leftText?: string;
+  rightLabel?: string;
+  rightText?: string;
 }
 
 export interface WorkbenchSceneSpec {
   version: number;
-  templateId: "popup-quote" | "data-pulse" | "tiktok-kinetic";
+  templateId: WorkbenchTemplateId;
   templateName: string;
   aspectRatio: string;
   width: number;
@@ -330,7 +344,7 @@ export interface WorkbenchSceneSpec {
 export interface WorkbenchJobRecord {
   id: number;
   user_id: number;
-  template_id: "popup-quote" | "data-pulse" | "tiktok-kinetic";
+  template_id: WorkbenchTemplateId;
   template_name: string;
   speed_tier: SpeedTier;
   priority: number;
@@ -343,12 +357,22 @@ export interface WorkbenchJobRecord {
   stage_label: string;
   progress_percent: number;
   queue_position: number;
+  has_spec?: boolean;
   scene_spec: WorkbenchSceneSpec | null;
   error_message: string | null;
   created_at: string;
   started_at: string | null;
   finished_at: string | null;
   updated_at: string;
+}
+
+export interface WorkbenchJobListResponse {
+  total: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+  active_count: number;
+  items: WorkbenchJobRecord[];
 }
 
 export type WorkModerationStatus = "normal" | "featured" | "hidden";
@@ -359,7 +383,7 @@ export interface AdminWorkRecord {
   author_username: string;
   author_email: string;
   author_tier: MembershipTier;
-  template_id: "popup-quote" | "data-pulse" | "tiktok-kinetic";
+  template_id: WorkbenchTemplateId;
   template_name: string;
   speed_tier: SpeedTier;
   credits_cost: number;

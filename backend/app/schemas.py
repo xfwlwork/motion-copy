@@ -9,6 +9,15 @@ RoleType = Literal["admin", "editor", "user"]
 MembershipTier = Literal["free", "svip"]
 SpeedTier = Literal["fast", "svip", "turbo"]
 ReviewStatus = Literal["pending", "published", "rejected"]
+WorkbenchTemplateId = Literal[
+    "popup-quote",
+    "data-pulse",
+    "tiktok-kinetic",
+    "split-comparison",
+    "story-timeline",
+    "audiogram-wave",
+    "pixel-dialogue",
+]
 
 
 class UserPublic(BaseModel):
@@ -78,7 +87,7 @@ class WorkbenchUploadRequest(BaseModel):
 
 
 class WorkbenchJobCreate(BaseModel):
-    template_id: Literal["popup-quote", "data-pulse", "tiktok-kinetic"]
+    template_id: WorkbenchTemplateId
     speed_tier: SpeedTier = "fast"
     script_text: str = Field(min_length=2, max_length=4000)
     reference_image_url: str | None = None
@@ -105,12 +114,22 @@ class WorkbenchJobOut(BaseModel):
     stage_label: str
     progress_percent: int
     queue_position: int
+    has_spec: bool = False
     scene_spec: dict[str, Any] | None = None
     error_message: str | None = None
     created_at: datetime
     started_at: datetime | None = None
     finished_at: datetime | None = None
     updated_at: datetime
+
+
+class WorkbenchJobListOut(BaseModel):
+    total: int
+    page: int
+    page_size: int
+    total_pages: int
+    active_count: int
+    items: list[WorkbenchJobOut]
 
 
 class AdminTemplateUpdate(BaseModel):

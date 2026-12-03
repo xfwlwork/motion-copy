@@ -1,8 +1,22 @@
 {
   "name": "motion-copy",
-  "version": "0.1.0",
-  "private": true,
-  "description": "MotionCopy - 从 GitHub 自动采集、结构化抽取并展示 Vibe Motion 开源动效模板的平台",
+  "version": "1.7.0",
+  "license": "MIT",
+  "description": "Open-source Vibe Motion template catalog, real-time Canvas 2D motion workbench, and AI Remix studio (Next.js + FastAPI).",
+  "keywords": [
+    "motion-graphics",
+    "vibe-motion",
+    "remotion",
+    "hyperframes",
+    "motion-canvas",
+    "canvas-2d",
+    "video-export",
+    "nextjs",
+    "fastapi"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",

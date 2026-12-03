@@ -3,12 +3,14 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import math
 import re
 import uuid
-from typing import Any
+from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from ..auth import get_current_user
@@ -18,10 +20,12 @@ from ..models import CreditLog, User, WorkbenchJob
 from ..schemas import (
     CreditLogOut,
     WorkbenchJobCreate,
+    WorkbenchJobListOut,
     WorkbenchJobOut,
     WorkbenchSpecPatch,
     WorkbenchUploadRequest,
 )
+from ..services.storage import storage_service
 from ..services.workbench_engine import (
     SPEED_TIER_CONFIG,
     WORKBENCH_TEMPLATES,
@@ -42,9 +46,10 @@ ALLOWED_MIME_EXT = {
 }
 
 
-def _serialize_job(job: WorkbenchJob) -> WorkbenchJobOut:
+def _serialize_job(job: WorkbenchJob, *, include_spec: bool = True) -> WorkbenchJobOut:
+    has_spec = bool(job.scene_spec_json)
     spec: dict[str, Any] | None = None
-    if job.scene_spec_json:
+    if include_spec and job.scene_spec_json:
         try:
             spec = json.loads(job.scene_spec_json)
         except Exception:
@@ -65,6 +70,7 @@ def _serialize_job(job: WorkbenchJob) -> WorkbenchJobOut:
         stage_label=job.stage_label,
         progress_percent=job.progress_percent,
         queue_position=job.queue_position,
+        has_spec=has_spec,
         scene_spec=spec,
         error_message=job.error_message,
         created_at=job.created_at,
@@ -113,11 +119,17 @@ def upload_reference_image(
             detail="图片大小需在 4MB 以内",
         )
 
-    uploads_dir = settings.PROJECT_ROOT / "public" / "uploads"
-    uploads_dir.mkdir(parents=True, exist_ok=True)
     fname = f"ref_{uuid.uuid4().hex[:12]}{ext}"
-    (uploads_dir / fname).write_bytes(raw_bytes)
-    return {"url": f"/uploads/{fname}", "size": len(raw_bytes)}
+    try:
+        stored = storage_service.save_bytes_sync(
+            "uploads", fname, raw_bytes, content_type=mime
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"参考图存储失败：{exc}",
+        )
+    return {"url": stored.url, "size": stored.size, "storage": stored.backend}
 
 
 @router.post("/jobs", response_model=WorkbenchJobOut, status_code=status.HTTP_202_ACCEPTED)
@@ -214,19 +226,73 @@ async def create_workbench_job(
     return _serialize_job(job)
 
 
-@router.get("/jobs", response_model=list[WorkbenchJobOut])
+@router.get("/jobs", response_model=WorkbenchJobListOut)
 def list_my_workbench_jobs(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(12, ge=1, le=50),
+    status_filter: Literal["all", "active", "history", "completed", "failed"] = Query(
+        "all", alias="status"
+    ),
+    template_id: str | None = Query(None),
+    q: str | None = Query(None),
+    include_spec: bool = Query(False),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    rows = (
+    """分页查询当前用户的工作台任务与历史作品（默认不返回 scene_spec 以减轻列表载荷）"""
+    base_query = db.query(WorkbenchJob).filter(WorkbenchJob.user_id == user.id)
+
+    active_count = (
         db.query(WorkbenchJob)
-        .filter(WorkbenchJob.user_id == user.id)
-        .order_by(WorkbenchJob.created_at.desc())
-        .limit(30)
+        .filter(
+            WorkbenchJob.user_id == user.id,
+            WorkbenchJob.status.in_(["queued", "processing"]),
+        )
+        .count()
+    )
+
+    if status_filter == "active":
+        base_query = base_query.filter(
+            WorkbenchJob.status.in_(["queued", "processing"])
+        )
+    elif status_filter == "history":
+        base_query = base_query.filter(
+            WorkbenchJob.status.in_(["completed", "failed"])
+        )
+    elif status_filter in ("completed", "failed"):
+        base_query = base_query.filter(WorkbenchJob.status == status_filter)
+
+    if template_id and template_id != "all":
+        base_query = base_query.filter(WorkbenchJob.template_id == template_id)
+
+    if q and q.strip():
+        kw = f"%{q.strip()}%"
+        base_query = base_query.filter(
+            or_(
+                WorkbenchJob.script_text.ilike(kw),
+                WorkbenchJob.template_name.ilike(kw),
+            )
+        )
+
+    total = base_query.count()
+    total_pages = max(1, math.ceil(total / page_size)) if total > 0 else 1
+    safe_page = min(page, total_pages)
+
+    rows = (
+        base_query.order_by(WorkbenchJob.created_at.desc(), WorkbenchJob.id.desc())
+        .offset((safe_page - 1) * page_size)
+        .limit(page_size)
         .all()
     )
-    return [_serialize_job(j) for j in rows]
+
+    return WorkbenchJobListOut(
+        total=total,
+        page=safe_page,
+        page_size=page_size,
+        total_pages=total_pages,
+        active_count=active_count,
+        items=[_serialize_job(j, include_spec=include_spec) for j in rows],
+    )
 
 
 @router.get("/jobs/{job_id}", response_model=WorkbenchJobOut)
@@ -242,7 +308,31 @@ def get_workbench_job(
     )
     if not job:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="制作任务不存在")
-    return _serialize_job(job)
+    return _serialize_job(job, include_spec=True)
+
+
+@router.delete("/jobs/{job_id}")
+def delete_workbench_job(
+    job_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """删除当前用户已结束的历史作品（制作中任务不可删除）"""
+    job = (
+        db.query(WorkbenchJob)
+        .filter(WorkbenchJob.id == job_id, WorkbenchJob.user_id == user.id)
+        .first()
+    )
+    if not job:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="制作任务不存在")
+    if job.status in ("queued", "processing"):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="制作中的任务暂不支持删除，请等待完成后再操作",
+        )
+    db.delete(job)
+    db.commit()
+    return {"ok": True, "deleted_id": job_id}
 
 
 @router.patch("/jobs/{job_id}/spec", response_model=WorkbenchJobOut)

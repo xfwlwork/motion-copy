@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -16,6 +17,7 @@ from .database import Base, SessionLocal, engine
 from .models import CrawlerRule, CrawlerSchedule, Template, User
 from .routers import admin, auth, templates, workbench
 from .services.serializer import apply_dict_to_template
+from .services.storage import storage_service
 from .services.task_manager import task_manager
 from .services.workbench_engine import workbench_engine
 
@@ -179,23 +181,35 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="MotionCopy API",
-    version="1.2.0",
-    description="MotionCopy Python FastAPI 后端：开源 Vibe Motion 模板库、RBAC 权限、异步采集与工作台在线生成（含积分与会员拦截）。",
+    version=settings.APP_VERSION,
+    description="MotionCopy Python FastAPI 后端：开源 Vibe Motion 模板库、RBAC 权限、异步采集与工作台在线生成（含 7 套标准模板、积分账本与会员拦截）。",
     lifespan=lifespan,
 )
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+    allow_origins=settings.CORS_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
+settings.PUBLIC_UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+app.mount(
+    "/uploads",
+    StaticFiles(directory=str(settings.PUBLIC_UPLOADS_DIR)),
+    name="uploads",
+)
+
 
 @app.get("/api/v1/health")
 def health_check():
-    return {"status": "ok", "service": "motioncopy-fastapi", "version": "1.2.0"}
+    return {
+        "status": "ok",
+        "service": "motioncopy-fastapi",
+        "version": settings.APP_VERSION,
+        "storage": storage_service.backend_name,
+    }
 
 
 app.include_router(auth.router, prefix="/api/v1")

@@ -32,3 +32,6 @@ backend/data/*.db-journal
 backend/data/.jwt_secret
 backend/.env
 public/uploads/
+# 第三方采集预览媒体文件默认不随开源仓库分发（规避版权与仓库体积膨胀风险，按需本地拉取）
+public/media/*
+!public/media/.gitkeep

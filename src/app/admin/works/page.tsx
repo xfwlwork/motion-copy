@@ -293,6 +293,10 @@ export default function AdminWorksPage() {
             <option value="popup-quote">纸艺金句卡</option>
             <option value="data-pulse">数据增长卡</option>
             <option value="tiktok-kinetic">竖屏字幕</option>
+            <option value="split-comparison">双栏对比卡</option>
+            <option value="story-timeline">演进时间轴</option>
+            <option value="audiogram-wave">播客声波卡</option>
+            <option value="pixel-dialogue">像素对话框</option>
           </select>
 
           <select

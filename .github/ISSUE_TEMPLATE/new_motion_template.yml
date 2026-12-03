@@ -1,0 +1,24 @@
+name: New Motion Template Proposal
+description: Suggest a new built-in Workbench motion template or open-source repo to index
+title: "[Template]: "
+labels: ["enhancement", "template"]
+body:
+  - type: input
+    id: template_name
+    attributes:
+      label: Template Name & Aspect Ratio
+      placeholder: "e.g. Code Diff Hike (16:9)"
+    validations:
+      required: true
+  - type: textarea
+    id: visual_desc
+    attributes:
+      label: Visual Style & Motion Behavior
+      description: Describe layout, key animation beats, and what script/image inputs it should consume.
+    validations:
+      required: true
+  - type: input
+    id: reference_url
+    attributes:
+      label: Inspiration / Open-Source Reference URL (Optional)
+      placeholder: "https://github.com/..."

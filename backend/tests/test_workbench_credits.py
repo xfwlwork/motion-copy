@@ -147,6 +147,161 @@ def run_tests() -> None:
             assert turbo_ok.status_code == 202, turbo_ok.text
             assert turbo_ok.json()["priority"] == 1
 
+            # 7. 验证新增的 4 个标准模板预设与专属拆镜结构
+            presets_res = client.get("/api/v1/workbench/presets")
+            assert presets_res.status_code == 200, presets_res.text
+            preset_ids = [t["id"] for t in presets_res.json()["templates"]]
+            for expected_id in (
+                "popup-quote",
+                "data-pulse",
+                "tiktok-kinetic",
+                "split-comparison",
+                "story-timeline",
+                "audiogram-wave",
+                "pixel-dialogue",
+            ):
+                assert expected_id in preset_ids, f"缺少模板预设: {expected_id}"
+
+            new_cases = [
+                (
+                    "split-comparison",
+                    "传统剪辑需要 2 小时，而模板 30 秒出片；以前改字很麻烦，现在毫秒生效。",
+                    lambda s: s["aspectRatio"] == "16:9"
+                    and bool(s["scenes"][0].get("leftText"))
+                    and bool(s["scenes"][0].get("rightText")),
+                ),
+                (
+                    "story-timeline",
+                    "第一步：提炼核心观点；第二步：选定主题色；第三步：导出成片。",
+                    lambda s: s["aspectRatio"] == "16:9"
+                    and s["scenes"][0]["kicker"] == "第一步",
+                ),
+                (
+                    "audiogram-wave",
+                    "好内容值得被更多人听见，30 秒声波切片让播客完播率翻倍。",
+                    lambda s: s["aspectRatio"] == "1:1"
+                    and s["width"] == 960
+                    and s["height"] == 960
+                    and s["scenes"][0]["kicker"].startswith("EP."),
+                ),
+                (
+                    "pixel-dialogue",
+                    "小像素：还在手动 K 关键帧吗？助手：贴上对话就能出像素小剧场！",
+                    lambda s: s["aspectRatio"] == "16:9"
+                    and s["scenes"][0]["kicker"] == "小像素"
+                    and s["scenes"][1]["kicker"] == "助手",
+                ),
+            ]
+            for tpl_id, script, checker in new_cases:
+                create_r = client.post(
+                    "/api/v1/workbench/jobs",
+                    headers=admin_h,
+                    json={
+                        "template_id": tpl_id,
+                        "speed_tier": "turbo",
+                        "script_text": script,
+                    },
+                )
+                assert create_r.status_code == 202, create_r.text
+                jid = create_r.json()["id"]
+                finished = None
+                for _ in range(40):
+                    jr = client.get(f"/api/v1/workbench/jobs/{jid}", headers=admin_h)
+                    assert jr.status_code == 200
+                    finished = jr.json()
+                    if finished["status"] == "completed":
+                        break
+                    time.sleep(0.1)
+                assert finished is not None and finished["status"] == "completed", finished
+                spec_data = finished["scene_spec"]
+                assert spec_data is not None and checker(spec_data), (tpl_id, spec_data)
+
+            # 8. 验证工作台任务分页、默认瘦身(include_spec=false)、筛选、搜索与删除控制
+            page1 = client.get(
+                "/api/v1/workbench/jobs?page=1&page_size=2&status=history",
+                headers=admin_h,
+            )
+            assert page1.status_code == 200, page1.text
+            p1_data = page1.json()
+            assert p1_data["total"] == 4, p1_data
+            assert p1_data["total_pages"] == 2, p1_data
+            assert len(p1_data["items"]) == 2, p1_data
+            assert all(it["scene_spec"] is None and it["has_spec"] is True for it in p1_data["items"]), p1_data
+
+            page2 = client.get(
+                "/api/v1/workbench/jobs?page=2&page_size=2&status=history",
+                headers=admin_h,
+            )
+            assert page2.status_code == 200, page2.text
+            p2_data = page2.json()
+            assert len(p2_data["items"]) == 2, p2_data
+            assert {it["id"] for it in p1_data["items"]}.isdisjoint(
+                {it["id"] for it in p2_data["items"]}
+            )
+
+            # 传 include_spec=true 时返回完整 scene_spec
+            with_spec = client.get(
+                "/api/v1/workbench/jobs?page=1&page_size=1&include_spec=true",
+                headers=admin_h,
+            )
+            assert with_spec.status_code == 200
+            assert with_spec.json()["items"][0]["scene_spec"] is not None
+
+            # 按模板与关键字筛选
+            by_tpl = client.get(
+                "/api/v1/workbench/jobs?template_id=pixel-dialogue",
+                headers=admin_h,
+            )
+            assert by_tpl.status_code == 200
+            assert by_tpl.json()["total"] == 1
+            assert by_tpl.json()["items"][0]["template_id"] == "pixel-dialogue"
+
+            by_q = client.get(
+                "/api/v1/workbench/jobs?q=声波切片",
+                headers=admin_h,
+            )
+            assert by_q.status_code == 200
+            assert by_q.json()["total"] == 1
+            assert by_q.json()["items"][0]["template_id"] == "audiogram-wave"
+
+            # 他人无权删除（404）
+            target_del_id = by_q.json()["items"][0]["id"]
+            other_del = client.delete(
+                f"/api/v1/workbench/jobs/{target_del_id}",
+                headers=free_h,
+            )
+            assert other_del.status_code == 404, other_del.text
+
+            # 本人删除已完成作品成功，总数减 1
+            ok_del = client.delete(
+                f"/api/v1/workbench/jobs/{target_del_id}",
+                headers=admin_h,
+            )
+            assert ok_del.status_code == 200 and ok_del.json()["deleted_id"] == target_del_id
+            after_del = client.get(
+                "/api/v1/workbench/jobs?status=history",
+                headers=admin_h,
+            )
+            assert after_del.json()["total"] == 3, after_del.json()
+
+            # 制作中的任务不可删除（返回 409）
+            slow_job = client.post(
+                "/api/v1/workbench/jobs",
+                headers=admin_h,
+                json={
+                    "template_id": "popup-quote",
+                    "speed_tier": "fast",
+                    "script_text": "测试进行中任务删除保护：制作尚未完成时应拦截删除。",
+                },
+            )
+            assert slow_job.status_code == 202, slow_job.text
+            slow_id = slow_job.json()["id"]
+            conflict_del = client.delete(
+                f"/api/v1/workbench/jobs/{slow_id}",
+                headers=admin_h,
+            )
+            assert conflict_del.status_code == 409, conflict_del.text
+
             print("ALL_WORKBENCH_CREDITS_TESTS_PASSED=True")
     finally:
         from app.database import engine

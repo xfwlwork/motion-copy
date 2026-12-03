@@ -1,7 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import {
+  ArrowRight,
   CheckCircle2,
   Coins,
   Crown,
@@ -9,26 +11,30 @@ import {
   Loader2,
   Lock,
   Play,
-  Save,
+  RotateCcw,
+  Trash2,
   Wand2,
   X,
   Zap,
 } from "lucide-react";
 import type {
   SpeedTier,
+  WorkbenchJobListResponse,
   WorkbenchJobRecord,
-  WorkbenchSceneSpec,
   WorkbenchTemplatePreset,
   WorkbenchTierPreset,
 } from "@/types/template";
 import { ApiError, apiFetch, getStoredToken } from "@/lib/api-client";
 import { useAuth } from "@/contexts/AuthContext";
-import { MotionCanvasPlayer } from "@/components/MotionCanvasPlayer";
 import { PresetStagePreview } from "@/components/PresetStagePreview";
+import { WorkbenchJobModal } from "@/components/WorkbenchJobModal";
+import { WorkbenchThumbPreview } from "@/components/WorkbenchThumbPreview";
 import {
   MembershipGateModal,
   type GateReason,
 } from "@/components/MembershipGateModal";
+
+const RECENT_LIMIT = 6;
 
 const STATUS_META: Record<string, { label: string; dot: string }> = {
   queued: { label: "等待中", dot: "bg-sky-500" },
@@ -48,7 +54,9 @@ export default function WorkbenchPage() {
 
   const [templates, setTemplates] = useState<WorkbenchTemplatePreset[]>([]);
   const [tiers, setTiers] = useState<WorkbenchTierPreset[]>([]);
-  const [jobs, setJobs] = useState<WorkbenchJobRecord[]>([]);
+  const [activeJobs, setActiveJobs] = useState<WorkbenchJobRecord[]>([]);
+  const [recentJobs, setRecentJobs] = useState<WorkbenchJobRecord[]>([]);
+  const [historyTotal, setHistoryTotal] = useState(0);
 
   const [templateId, setTemplateId] =
     useState<WorkbenchTemplatePreset["id"]>("popup-quote");
@@ -58,32 +66,46 @@ export default function WorkbenchPage() {
   const [refImageUrl, setRefImageUrl] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
 
   const [viewingJob, setViewingJob] = useState<WorkbenchJobRecord | null>(null);
-  const [editingSpec, setEditingSpec] = useState<WorkbenchSceneSpec | null>(
-    null
-  );
-  const [activeSceneIdx, setActiveSceneIdx] = useState<number>(0);
-  const [seekTarget, setSeekTarget] = useState<{
-    sceneIdx: number;
-    nonce: number;
-  } | null>(null);
-  const [savingSpec, setSavingSpec] = useState(false);
 
   const [gateReason, setGateReason] = useState<GateReason | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const reuseAppliedRef = useRef(false);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     setTimeout(() => setToast((c) => (c === msg ? null : c)), 2400);
   }, []);
 
+  const applyJobToForm = useCallback(
+    (job: WorkbenchJobRecord, withScroll = false) => {
+      setTemplateId(job.template_id);
+      setScriptText(job.script_text);
+      if (job.accent_color) setAccentColor(job.accent_color);
+      setRefImageUrl(job.reference_image_url);
+      if (
+        job.speed_tier === "fast" ||
+        user?.membership_tier === "svip"
+      ) {
+        setSpeedTier(job.speed_tier);
+      }
+      if (withScroll && typeof window !== "undefined") {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
+    },
+    [user?.membership_tier]
+  );
+
   useEffect(() => {
-    const tplParam =
+    const search =
       typeof window !== "undefined"
-        ? new URLSearchParams(window.location.search).get("tpl")
+        ? new URLSearchParams(window.location.search)
         : null;
+    const tplParam = search?.get("tpl") ?? null;
+    const hasReuseParam = Boolean(search?.get("reuse"));
 
     apiFetch<{
       templates: WorkbenchTemplatePreset[];
@@ -94,7 +116,7 @@ export default function WorkbenchPage() {
         setTiers(res.tiers);
         const target =
           res.templates.find((t) => t.id === tplParam) ?? res.templates[0];
-        if (target) {
+        if (target && !reuseAppliedRef.current && !hasReuseParam) {
           setTemplateId(target.id);
           setAccentColor(target.defaultAccent);
           setScriptText(target.sampleScript);
@@ -103,51 +125,88 @@ export default function WorkbenchPage() {
       .catch(() => {});
   }, []);
 
-  const loadJobs = useCallback(async () => {
+  // 支持从「我的空间」通过 /workbench?reuse=<job_id> 一键带参回填
+  useEffect(() => {
+    if (!user || reuseAppliedRef.current || typeof window === "undefined") {
+      return;
+    }
+    const reuseParam = new URLSearchParams(window.location.search).get("reuse");
+    if (!reuseParam) return;
+    const reuseId = Number(reuseParam);
+    if (!Number.isInteger(reuseId) || reuseId <= 0) return;
+
+    reuseAppliedRef.current = true;
+    apiFetch<WorkbenchJobRecord>(`/workbench/jobs/${reuseId}`)
+      .then((job) => {
+        applyJobToForm(job);
+        showToast(`已复用作品 #${job.id} 的配置`);
+      })
+      .catch(() => {
+        showToast("未找到可复用的历史作品");
+      });
+  }, [user, applyJobToForm, showToast]);
+
+  const loadActiveJobs = useCallback(async () => {
     if (!user) {
-      setJobs([]);
+      setActiveJobs([]);
+      return [] as WorkbenchJobRecord[];
+    }
+    try {
+      const res = await apiFetch<WorkbenchJobListResponse>(
+        "/workbench/jobs?status=active&page=1&page_size=20"
+      );
+      setActiveJobs(res.items);
+      return res.items;
+    } catch {
+      return [] as WorkbenchJobRecord[];
+    }
+  }, [user]);
+
+  const loadRecentJobs = useCallback(async () => {
+    if (!user) {
+      setRecentJobs([]);
+      setHistoryTotal(0);
       return;
     }
     try {
-      const list = await apiFetch<WorkbenchJobRecord[]>("/workbench/jobs");
-      setJobs(list);
+      const res = await apiFetch<WorkbenchJobListResponse>(
+        `/workbench/jobs?status=history&page=1&page_size=${RECENT_LIMIT}&include_spec=true`
+      );
+      setRecentJobs(res.items);
+      setHistoryTotal(res.total);
     } catch {
       // 忽略异常
     }
   }, [user]);
 
   useEffect(() => {
-    void loadJobs();
-  }, [loadJobs]);
+    void loadActiveJobs();
+    void loadRecentJobs();
+  }, [loadActiveJobs, loadRecentJobs]);
 
-  const activeJobIds = useMemo(
-    () =>
-      jobs
-        .filter((j) => j.status === "queued" || j.status === "processing")
-        .map((j) => j.id),
-    [jobs]
-  );
+  const activeJobCount = activeJobs.length;
 
+  // 仅当存在活跃任务时启用轻量兜底轮询（只拉 status=active，不携带 scene_spec）
   useEffect(() => {
-    if (!user || activeJobIds.length === 0) return;
+    if (!user || activeJobCount === 0) return;
 
     const timer = setInterval(async () => {
       try {
-        const latest = await apiFetch<WorkbenchJobRecord[]>("/workbench/jobs");
-        setJobs(latest);
-        const stillRunning = latest.some(
-          (j) => j.status === "queued" || j.status === "processing"
+        const res = await apiFetch<WorkbenchJobListResponse>(
+          "/workbench/jobs?status=active&page=1&page_size=20"
         );
-        if (!stillRunning) {
+        setActiveJobs(res.items);
+        if (res.items.length < activeJobCount) {
+          void loadRecentJobs();
           void refreshMe();
         }
       } catch {
         // 忽略单次轮询失败
       }
-    }, 800);
+    }, 1000);
 
     return () => clearInterval(timer);
-  }, [user, activeJobIds, refreshMe]);
+  }, [user, activeJobCount, loadRecentJobs, refreshMe]);
 
   const currentTpl = useMemo(
     () => templates.find((t) => t.id === templateId) ?? templates[0] ?? null,
@@ -216,19 +275,28 @@ export default function WorkbenchPage() {
               const updated = JSON.parse(
                 line.slice(5).trim()
               ) as WorkbenchJobRecord;
-              setJobs((prev) =>
-                prev.map((j) => (j.id === updated.id ? updated : j))
-              );
-              if (updated.status === "completed") {
-                showToast(`#${updated.id} 制作成功`);
+              if (updated.status === "completed" || updated.status === "failed") {
+                setActiveJobs((prev) =>
+                  prev.filter((j) => j.id !== updated.id)
+                );
+                setRecentJobs((prev) => {
+                  const deduped = prev.filter((j) => j.id !== updated.id);
+                  return [updated, ...deduped].slice(0, RECENT_LIMIT);
+                });
+                void loadRecentJobs();
                 void refreshMe();
+                if (updated.status === "completed") {
+                  showToast(`#${updated.id} 制作成功`);
+                } else {
+                  showToast(`#${updated.id} 失败，积分已退`);
+                }
                 return;
               }
-              if (updated.status === "failed") {
-                showToast(`#${updated.id} 失败，积分已退`);
-                void refreshMe();
-                return;
-              }
+              setActiveJobs((prev) => {
+                const exists = prev.some((j) => j.id === updated.id);
+                if (!exists) return [updated, ...prev];
+                return prev.map((j) => (j.id === updated.id ? updated : j));
+              });
             } catch {
               // 忽略非 JSON 帧
             }
@@ -238,7 +306,7 @@ export default function WorkbenchPage() {
         // 短轮询兜底
       }
     },
-    [refreshMe, showToast]
+    [loadRecentJobs, refreshMe, showToast]
   );
 
   async function handleGenerate(e: React.FormEvent) {
@@ -281,7 +349,7 @@ export default function WorkbenchPage() {
           accent_color: accentColor,
         }),
       });
-      setJobs((prev) => [job, ...prev]);
+      setActiveJobs((prev) => [job, ...prev.filter((j) => j.id !== job.id)]);
       showToast(`已提交 #${job.id} (-${job.credits_cost})`);
       void refreshMe();
       void subscribeJobSse(job.id);
@@ -304,56 +372,16 @@ export default function WorkbenchPage() {
     }
   }
 
-  function openPlayerModal(job: WorkbenchJobRecord) {
-    if (!job.scene_spec) return;
-    setViewingJob(job);
-    setEditingSpec(
-      JSON.parse(JSON.stringify(job.scene_spec)) as WorkbenchSceneSpec
-    );
-    setActiveSceneIdx(0);
-    setSeekTarget(null);
-  }
-
-  function handleSelectScene(idx: number) {
-    setActiveSceneIdx(idx);
-    setSeekTarget((prev) => ({
-      sceneIdx: idx,
-      nonce: (prev?.nonce ?? 0) + 1,
-    }));
-  }
-
-  function updateSceneField(
-    idx: number,
-    field: "kicker" | "headline" | "subtitle" | "metricValue",
-    value: string
-  ) {
-    setEditingSpec((prev) => {
-      if (!prev) return prev;
-      const nextScenes = prev.scenes.map((s, i) =>
-        i === idx ? { ...s, [field]: value } : s
-      );
-      return { ...prev, scenes: nextScenes };
-    });
-  }
-
-  async function handleSaveEditedSpec() {
-    if (!viewingJob || !editingSpec) return;
-    setSavingSpec(true);
+  async function handleDeleteJob(jobId: number) {
+    setDeletingId(jobId);
     try {
-      const updated = await apiFetch<WorkbenchJobRecord>(
-        `/workbench/jobs/${viewingJob.id}/spec`,
-        {
-          method: "PATCH",
-          body: JSON.stringify({ scene_spec: editingSpec }),
-        }
-      );
-      setJobs((prev) => prev.map((j) => (j.id === updated.id ? updated : j)));
-      setViewingJob(updated);
-      showToast("已保存修改");
+      await apiFetch(`/workbench/jobs/${jobId}`, { method: "DELETE" });
+      showToast(`已删除作品 #${jobId}`);
+      await loadRecentJobs();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "保存失败");
+      showToast(err instanceof Error ? err.message : "删除失败");
     } finally {
-      setSavingSpec(false);
+      setDeletingId(null);
     }
   }
 
@@ -413,7 +441,7 @@ export default function WorkbenchPage() {
       </header>
 
       {/* 1. 标准动效 Bento 标本选框 */}
-      <section className="mt-7 grid gap-4 sm:grid-cols-3">
+      <section className="mt-7 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {templates.map((tpl, idx) => {
           const selected = tpl.id === templateId;
           const indexCode = String(idx + 1).padStart(2, "0");
@@ -424,7 +452,11 @@ export default function WorkbenchPage() {
               onClick={() => {
                 setTemplateId(tpl.id);
                 setAccentColor(tpl.defaultAccent);
-                if (!scriptText.trim()) {
+                const trimmed = scriptText.trim();
+                const isSample =
+                  !trimmed ||
+                  templates.some((item) => item.sampleScript.trim() === trimmed);
+                if (isSample) {
                   setScriptText(tpl.sampleScript);
                 }
               }}
@@ -595,26 +627,22 @@ export default function WorkbenchPage() {
         </div>
       </form>
 
-      {/* 3. 清爽异步任务队列 */}
-      <section className="mt-8">
-        <div className="flex items-center gap-2">
-          <h2 className="text-sm font-bold">任务队列</h2>
-          <span className="mc-index-badge">{String(jobs.length).padStart(2, "0")}</span>
-        </div>
-
-        {!user || jobs.length === 0 ? (
-          <div className="mc-card mt-3 rounded-[22px] py-10 text-center text-xs text-[var(--mc-ink-muted)]">
-            {!user ? "登录后发起生成" : "暂无任务"}
+      {/* 3. 进行中实时队列（置顶紧凑区） */}
+      {user && activeJobs.length > 0 && (
+        <section className="mt-8">
+          <div className="flex items-center gap-2">
+            <h2 className="text-sm font-bold">进行中</h2>
+            <span className="mc-index-badge">
+              {String(activeJobs.length).padStart(2, "0")}
+            </span>
           </div>
-        ) : (
+
           <div className="mt-3 space-y-2.5">
-            {jobs.map((job) => {
+            {activeJobs.map((job) => {
               const sm = STATUS_META[job.status] ?? {
                 label: job.status,
-                dot: "bg-zinc-400",
+                dot: "bg-amber-500 animate-pulse",
               };
-              const isWorking =
-                job.status === "queued" || job.status === "processing";
               return (
                 <div
                   key={job.id}
@@ -631,7 +659,9 @@ export default function WorkbenchPage() {
                             {job.template_name}
                           </span>
                           <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--mc-surface-muted)] px-2.5 py-0.5 text-[11px] font-medium">
-                            <span className={`h-1.5 w-1.5 rounded-full ${sm.dot}`} />
+                            <span
+                              className={`h-1.5 w-1.5 rounded-full ${sm.dot}`}
+                            />
                             {sm.label}
                           </span>
                           <span className="font-mono text-[11px] text-[var(--mc-ink-muted)]">
@@ -639,198 +669,183 @@ export default function WorkbenchPage() {
                           </span>
                         </div>
                         <p className="mt-0.5 line-clamp-1 text-xs text-[var(--mc-ink-muted)]">
-                          {job.script_text}
+                          {job.stage_label || job.script_text}
                         </p>
                       </div>
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-2">
-                      {job.status === "completed" && job.scene_spec ? (
-                        <button
-                          type="button"
-                          onClick={() => openPlayerModal(job)}
-                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[var(--mc-ink)] px-4 py-1.5 text-xs font-semibold text-[var(--mc-surface)] transition hover:opacity-90"
-                        >
-                          <Play className="h-3 w-3 fill-current" />
-                          观看 · 改字
-                        </button>
-                      ) : isWorking ? (
-                        <span className="font-mono text-xs font-bold tabular-nums">
-                          {job.progress_percent}%
-                        </span>
-                      ) : null}
-                    </div>
+                    <span className="shrink-0 font-mono text-xs font-bold tabular-nums">
+                      {job.progress_percent}%
+                    </span>
                   </div>
 
-                  {isWorking && (
-                    <div className="mt-2.5 h-1 w-full overflow-hidden rounded-full bg-[var(--mc-surface-muted)]">
-                      <div
-                        className="h-full rounded-full bg-[var(--mc-ink)] transition-all duration-300"
-                        style={{
-                          width: `${Math.max(8, job.progress_percent)}%`,
-                        }}
-                      />
-                    </div>
-                  )}
+                  <div className="mt-2.5 h-1 w-full overflow-hidden rounded-full bg-[var(--mc-surface-muted)]">
+                    <div
+                      className="h-full rounded-full bg-[var(--mc-ink)] transition-all duration-300"
+                      style={{
+                        width: `${Math.max(8, job.progress_percent)}%`,
+                      }}
+                    />
+                  </div>
                 </div>
               );
             })}
           </div>
+        </section>
+      )}
+
+      {/* 4. 最近生成（精简 5 条，完整历史在我的空间） */}
+      <section className="mt-8">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <h2 className="text-sm font-bold">最近生成</h2>
+            <span className="mc-index-badge">
+              {String(historyTotal).padStart(2, "0")}
+            </span>
+          </div>
+
+          {user && historyTotal > 0 && (
+            <Link
+              href="/me?tab=works"
+              className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--mc-ink-muted)] transition hover:text-[var(--mc-ink)]"
+            >
+              全部作品（{historyTotal}）
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          )}
+        </div>
+
+        {!user || recentJobs.length === 0 ? (
+          <div className="mc-card mt-3 rounded-[22px] py-10 text-center text-xs text-[var(--mc-ink-muted)]">
+            {!user
+              ? "登录后发起生成"
+              : activeJobs.length > 0
+                ? "首个作品正在制作中…"
+                : "暂无历史记录"}
+          </div>
+        ) : (
+          <div className="mt-3 space-y-4">
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {recentJobs.map((job) => {
+                const sm = STATUS_META[job.status] ?? {
+                  label: job.status,
+                  dot: "bg-zinc-400",
+                };
+                const canPlay =
+                  job.status === "completed" &&
+                  Boolean(job.has_spec || job.scene_spec);
+                return (
+                  <div
+                    key={job.id}
+                    className="mc-card mc-card-hover flex flex-col justify-between rounded-[22px] p-3"
+                  >
+                    <div>
+                      <WorkbenchThumbPreview
+                        spec={job.scene_spec}
+                        status={job.status}
+                        accentColor={job.accent_color}
+                        onClick={canPlay ? () => setViewingJob(job) : undefined}
+                      />
+
+                      <div className="mt-3 flex items-center justify-between gap-2 px-1">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span className="mc-index-badge shrink-0">
+                            {String(job.id).padStart(2, "0")}
+                          </span>
+                          <span className="truncate text-sm font-bold">
+                            {job.template_name}
+                          </span>
+                        </div>
+                        <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--mc-surface-muted)] px-2 py-0.5 text-[10px] font-medium">
+                          <span
+                            className={`h-1.5 w-1.5 rounded-full ${sm.dot}`}
+                          />
+                          {sm.label}
+                        </span>
+                      </div>
+
+                      <p className="mt-1.5 line-clamp-2 px-1 text-xs leading-relaxed text-[var(--mc-ink-muted)]">
+                        {job.script_text}
+                      </p>
+                    </div>
+
+                    <div className="mt-3 flex items-center justify-between gap-2 border-t border-[var(--mc-border)]/60 px-1 pt-2.5">
+                      <span className="font-mono text-[10px] text-[var(--mc-ink-muted)] tabular-nums">
+                        {TIER_LABELS[job.speed_tier]} · -{job.credits_cost}
+                      </span>
+
+                      <div className="flex items-center gap-1.5">
+                        {canPlay && (
+                          <button
+                            type="button"
+                            onClick={() => setViewingJob(job)}
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-[var(--mc-ink)] px-3 py-1 text-[11px] font-semibold text-[var(--mc-surface)] transition hover:opacity-90"
+                          >
+                            <Play className="h-3 w-3 fill-current" />
+                            观看 · 改字
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            applyJobToForm(job, true);
+                            showToast(`已回填 #${job.id} 参数`);
+                          }}
+                          title="复用参数再生成"
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[var(--mc-border)] px-2.5 py-1 text-[11px] font-medium text-[var(--mc-ink-muted)] transition hover:border-[var(--mc-ink)] hover:text-[var(--mc-ink)]"
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          复用
+                        </button>
+                        <button
+                          type="button"
+                          disabled={deletingId === job.id}
+                          onClick={() => void handleDeleteJob(job.id)}
+                          aria-label={`删除作品 #${job.id}`}
+                          title="删除记录"
+                          className="cursor-pointer rounded-full p-1.5 text-[var(--mc-ink-muted)] transition hover:bg-rose-500/10 hover:text-rose-600 disabled:opacity-40"
+                        >
+                          {deletingId === job.id ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Trash2 className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {historyTotal > RECENT_LIMIT && (
+              <div className="pt-1 text-center">
+                <Link
+                  href="/me?tab=works"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[var(--mc-border)] bg-[var(--mc-surface)] px-4 py-1.5 text-xs font-medium text-[var(--mc-ink-muted)] transition hover:border-[var(--mc-ink)] hover:text-[var(--mc-ink)]"
+                >
+                  还有 {historyTotal - RECENT_LIMIT} 条历史作品，前往「我的空间」查看与管理
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Link>
+              </div>
+            )}
+          </div>
         )}
       </section>
 
-      {/* 在线预览 + 局部改字弹窗 */}
-      {viewingJob && editingSpec && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
-          role="dialog"
-          aria-modal="true"
-          aria-label="在线预览与改字"
-          onClick={() => setViewingJob(null)}
-        >
-          <div
-            className="mc-card flex max-h-[92vh] w-full max-w-[1080px] flex-col overflow-hidden rounded-[26px] text-[var(--mc-ink)] shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between border-b border-[var(--mc-border)]/70 px-6 py-4">
-              <div className="flex items-center gap-2.5">
-                <span className="mc-index-badge">
-                  {String(viewingJob.id).padStart(2, "0")}
-                </span>
-                <h3 className="text-sm font-bold">{editingSpec.templateName}</h3>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={savingSpec}
-                  onClick={() => void handleSaveEditedSpec()}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[var(--mc-ink)] px-4 py-1.5 text-xs font-semibold text-[var(--mc-surface)] disabled:opacity-50"
-                >
-                  {savingSpec ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Save className="h-3.5 w-3.5" />
-                  )}
-                  保存
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setViewingJob(null)}
-                  aria-label="关闭"
-                  className="cursor-pointer rounded-full p-1.5 text-[var(--mc-ink-muted)] hover:bg-[var(--mc-surface-muted)]"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
-
-            <div className="grid flex-1 gap-6 overflow-y-auto p-6 lg:grid-cols-12">
-              <div className="lg:col-span-7">
-                <MotionCanvasPlayer
-                  spec={editingSpec}
-                  seekTarget={seekTarget}
-                  onActiveSceneChange={setActiveSceneIdx}
-                />
-              </div>
-
-              <div className="space-y-3 lg:col-span-5">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold">
-                    分镜（{editingSpec.scenes.length}）
-                  </span>
-                  <label className="inline-flex cursor-pointer items-center gap-1.5 font-mono text-[11px] text-[var(--mc-ink-muted)]">
-                    <span
-                      className="h-3.5 w-3.5 rounded-full border border-black/10"
-                      style={{ backgroundColor: editingSpec.accentColor }}
-                    />
-                    <input
-                      type="color"
-                      value={editingSpec.accentColor}
-                      onChange={(e) =>
-                        setEditingSpec({
-                          ...editingSpec,
-                          accentColor: e.target.value,
-                        })
-                      }
-                      className="sr-only"
-                    />
-                  </label>
-                </div>
-
-                {editingSpec.scenes.map((scene, idx) => (
-                  <div
-                    key={scene.id}
-                    onClick={(e) => {
-                      if (
-                        idx === activeSceneIdx &&
-                        (e.target as HTMLElement).tagName === "INPUT"
-                      ) {
-                        return;
-                      }
-                      handleSelectScene(idx);
-                    }}
-                    className={`space-y-2 rounded-2xl border p-3 transition ${
-                      activeSceneIdx === idx
-                        ? "border-[var(--mc-ink)] bg-[var(--mc-surface-muted)]"
-                        : "border-[var(--mc-border)] bg-[var(--mc-surface)]"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="mc-index-badge">
-                        {String(idx + 1).padStart(2, "0")}
-                      </span>
-                      <span className="font-mono text-[10px] text-[var(--mc-ink-muted)] tabular-nums">
-                        {scene.durationSec}s
-                      </span>
-                    </div>
-
-                    <div className="grid gap-1.5">
-                      <input
-                        type="text"
-                        value={scene.kicker}
-                        onChange={(e) =>
-                          updateSceneField(idx, "kicker", e.target.value)
-                        }
-                        placeholder="角标"
-                        className="w-full rounded-xl border border-[var(--mc-border)] bg-[var(--mc-surface)] px-2.5 py-1.5 text-xs focus:border-[var(--mc-ink)] focus:outline-none"
-                      />
-                      <input
-                        type="text"
-                        value={scene.headline}
-                        onChange={(e) =>
-                          updateSceneField(idx, "headline", e.target.value)
-                        }
-                        placeholder="主标题"
-                        className="w-full rounded-xl border border-[var(--mc-border)] bg-[var(--mc-surface)] px-2.5 py-1.5 text-xs font-semibold focus:border-[var(--mc-ink)] focus:outline-none"
-                      />
-                      <input
-                        type="text"
-                        value={scene.subtitle}
-                        onChange={(e) =>
-                          updateSceneField(idx, "subtitle", e.target.value)
-                        }
-                        placeholder="副文案"
-                        className="w-full rounded-xl border border-[var(--mc-border)] bg-[var(--mc-surface)] px-2.5 py-1.5 text-xs focus:border-[var(--mc-ink)] focus:outline-none"
-                      />
-                      {editingSpec.templateId === "data-pulse" && (
-                        <input
-                          type="text"
-                          value={scene.metricValue ?? ""}
-                          onChange={(e) =>
-                            updateSceneField(idx, "metricValue", e.target.value)
-                          }
-                          placeholder="数值"
-                          className="w-full rounded-xl border border-[var(--mc-border)] bg-[var(--mc-surface)] px-2.5 py-1.5 font-mono text-xs focus:border-[var(--mc-ink)] focus:outline-none"
-                        />
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* 在线预览 + 局部改字弹窗（按需拉取完整 scene_spec） */}
+      <WorkbenchJobModal
+        jobId={viewingJob?.id ?? null}
+        initialJob={viewingJob}
+        onClose={() => setViewingJob(null)}
+        onSaved={(updated) => {
+          setRecentJobs((prev) =>
+            prev.map((j) => (j.id === updated.id ? updated : j))
+          );
+          setViewingJob(updated);
+        }}
+        onToast={showToast}
+      />
 
       <MembershipGateModal
         reason={gateReason}

@@ -147,6 +147,46 @@ body {
   animation: mc-word-pop 2.4s ease-in-out infinite;
 }
 
+@keyframes mc-spin-slow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes mc-pixel-hop {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-3px);
+  }
+}
+
+@keyframes mc-wave-dance {
+  0%, 100% {
+    transform: scaleY(0.32);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.mc-anim-spin {
+  animation: mc-spin-slow 8s linear infinite;
+}
+
+.mc-anim-hop {
+  animation: mc-pixel-hop 1.4s steps(2, end) infinite;
+}
+
+.mc-anim-wave {
+  transform-origin: center;
+  animation: mc-wave-dance 1.3s ease-in-out infinite;
+}
+
 input[type="range"].mc-slider {
   -webkit-appearance: none;
   appearance: none;

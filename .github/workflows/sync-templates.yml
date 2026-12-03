@@ -39,14 +39,14 @@ jobs:
           SYNC_LIMIT: ${{ github.event.inputs.sync_limit || '12' }}
         run: npm run sync:github
 
-      - name: Commit updated templates and preview media
+      - name: Commit updated template metadata
         run: |
           git config user.name "motioncopy-bot"
           git config user.email "bot@motioncopy.local"
-          git add data/templates.json public/media/
+          git add data/templates.json
           if git diff --cached --quiet; then
             echo "No template updates detected."
           else
-            git commit -m "chore(data): scheduled GitHub template sync"
+            git commit -m "chore(data): scheduled GitHub template metadata sync"
             git push
           fi
