@@ -169,6 +169,39 @@ def run_tests() -> None:
             assert len(batch_detail["items"]) >= 3
             assert len(batch_detail["logs"]) >= 5
 
+            # 4.5 回归测试：定时调度到期通过子线程 _tick_due_schedules 触发不会卡死在 queued 且正确推进 next_run_at
+            from datetime import datetime, timedelta, timezone
+            from app.database import SessionLocal
+            from app.models import CrawlerSchedule
+            from app.services.task_manager import task_manager
+
+            db = SessionLocal()
+            try:
+                sched_row = db.query(CrawlerSchedule).filter(CrawlerSchedule.id == sched_id).first()
+                assert sched_row is not None
+                sched_row.enabled = True
+                sched_row.next_run_at = datetime.now(timezone.utc) - timedelta(minutes=5)
+                db.commit()
+            finally:
+                db.close()
+
+            due_ids = task_manager._tick_due_schedules()
+            assert len(due_ids) == 1, f"到期计划应仅触发 1 次，实际: {due_ids}"
+            sched_job_id = due_ids[0]
+            task_manager._schedule_job_task(sched_job_id)
+
+            # 立刻再扫描一次不应重复生成僵尸 queued 任务
+            assert task_manager._tick_due_schedules() == []
+
+            sched_detail = None
+            for _ in range(40):
+                sr = client.get(f"/api/v1/admin/crawler/jobs/{sched_job_id}", headers=headers)
+                sched_detail = sr.json()
+                if sched_detail["status"] in ("success", "partial", "failed", "cancelled"):
+                    break
+                time.sleep(0.1)
+            assert sched_detail is not None and sched_detail["status"] in ("success", "partial"), sched_detail
+
             # 5. 删除测试定时计划
             del_s = client.delete(
                 f"/api/v1/admin/crawler/schedules/{sched_id}", headers=headers

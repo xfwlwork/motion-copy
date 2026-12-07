@@ -15,7 +15,9 @@ from ..models import (
     CrawlerSchedule,
     Template,
 )
+from .cache import app_cache
 from .crawler import crawl_github_repo, search_github_repos, to_slug
+from .event_bus import job_event_bus
 from .serializer import apply_dict_to_template
 
 TERMINAL_STATUSES = {"success", "partial", "failed", "cancelled", "interrupted"}
@@ -42,8 +44,10 @@ class CrawlTaskManager:
         self._semaphore = asyncio.Semaphore(2)
         self._scheduler_task: asyncio.Task | None = None
         self._stop_scheduler = asyncio.Event()
+        self._loop: asyncio.AbstractEventLoop | None = None
 
     def start_scheduler(self) -> None:
+        self._loop = asyncio.get_running_loop()
         self._stop_scheduler.clear()
         if self._scheduler_task is None or self._scheduler_task.done():
             self._scheduler_task = asyncio.create_task(self._scheduler_loop())
@@ -92,7 +96,7 @@ class CrawlTaskManager:
         finally:
             db.close()
 
-    def enqueue_job(
+    def _create_job_record(
         self,
         db: Session,
         *,
@@ -125,8 +129,7 @@ class CrawlTaskManager:
             started_at=_utcnow(),
         )
         db.add(job)
-        db.commit()
-        db.refresh(job)
+        db.flush()
 
         self._append_log(
             db,
@@ -136,12 +139,54 @@ class CrawlTaskManager:
             target=target,
             message=f"已创建异步采集任务 #{job.id}（模式={trigger_type}，上限={max_limit}，自动上架={'是' if auto_publish else '否'}，跳过已收录={'是' if skip_existing else '否'}）",
         )
-        db.commit()
+        return job
 
-        cancel_ev = asyncio.Event()
-        self._cancel_events[job.id] = cancel_ev
-        task = asyncio.create_task(self._run_job_wrapper(job.id, cancel_ev))
-        self._tasks[job.id] = task
+    def _schedule_job_task(self, job_id: int) -> None:
+        """在主事件循环中安全启动采集任务协程（兼容主协程与子线程调用）。"""
+        def _spawn() -> None:
+            if job_id in self._tasks and not self._tasks[job_id].done():
+                return
+            cancel_ev = asyncio.Event()
+            self._cancel_events[job_id] = cancel_ev
+            self._tasks[job_id] = asyncio.create_task(
+                self._run_job_wrapper(job_id, cancel_ev)
+            )
+
+        try:
+            running_loop = asyncio.get_running_loop()
+            self._loop = running_loop
+            _spawn()
+        except RuntimeError:
+            if self._loop is not None and not self._loop.is_closed():
+                self._loop.call_soon_threadsafe(_spawn)
+            else:
+                raise
+
+    def enqueue_job(
+        self,
+        db: Session,
+        *,
+        trigger_type: str,
+        target: str,
+        triggered_by: str,
+        auto_publish: bool = False,
+        skip_existing: bool = True,
+        max_limit: int = 18,
+        schedule_id: int | None = None,
+    ) -> CrawlJob:
+        job = self._create_job_record(
+            db,
+            trigger_type=trigger_type,
+            target=target,
+            triggered_by=triggered_by,
+            auto_publish=auto_publish,
+            skip_existing=skip_existing,
+            max_limit=max_limit,
+            schedule_id=schedule_id,
+        )
+        db.commit()
+        db.refresh(job)
+        self._schedule_job_task(job.id)
         return job
 
     def request_cancel(self, job_id: int) -> bool:
@@ -340,9 +385,46 @@ class CrawlTaskManager:
                 db.commit()
                 return
 
-            # 逐仓处理并实时写进度 + 过程日志 + 结果明细
-            for idx, (repo_input, auto_pub, is_seed) in enumerate(repo_targets, start=1):
-                if cancel_ev.is_set():
+            # 有限并发抓取（Semaphore(4)）+ 单仓短事务合并提交，降低 SQLite 写锁频次
+            fetch_sem = asyncio.Semaphore(4)
+            processed_done = 0
+            any_template_changed = False
+
+            async def _fetch_single(
+                repo_input: str, auto_pub: bool, is_seed: bool
+            ) -> tuple[str, bool, dict | None, int, list[tuple[str, str, str]], str | None]:
+                buffered_logs: list[tuple[str, str, str]] = []
+                t0 = time.perf_counter()
+
+                def _stage_cb(stage: str, msg: str, level: str = "INFO"):
+                    buffered_logs.append((level, stage, msg))
+
+                async with fetch_sem:
+                    if cancel_ev.is_set():
+                        return repo_input, auto_pub, None, 0, buffered_logs, "__CANCELLED__"
+                    try:
+                        data = await crawl_github_repo(
+                            repo_input,
+                            require_qualified=not is_seed,
+                            on_stage=_stage_cb,
+                        )
+                        elapsed_ms = int((time.perf_counter() - t0) * 1000)
+                        return repo_input, auto_pub, data, elapsed_ms, buffered_logs, None
+                    except Exception as exc:
+                        elapsed_ms = int((time.perf_counter() - t0) * 1000)
+                        return repo_input, auto_pub, None, elapsed_ms, buffered_logs, str(exc)
+
+            tasks = [
+                asyncio.create_task(_fetch_single(r_in, a_pub, seed))
+                for r_in, a_pub, seed in repo_targets
+            ]
+            for fut in asyncio.as_completed(tasks):
+                repo_input, auto_pub, data, elapsed_ms, buffered_logs, err_msg = await fut
+                if cancel_ev.is_set() or err_msg == "__CANCELLED__":
+                    for t in tasks:
+                        if not t.done():
+                            t.cancel()
+                    await asyncio.gather(*tasks, return_exceptions=True)
                     job.status = "cancelled"
                     job.current_stage = "cancelled"
                     job.current_target = None
@@ -353,94 +435,23 @@ class CrawlTaskManager:
                         level="WARN",
                         stage="system",
                         target=None,
-                        message=f"收到取消信号，已在处理 {idx - 1}/{len(repo_targets)} 个仓库后安全中止。",
+                        message=f"收到取消信号，已在处理 {processed_done}/{len(repo_targets)} 个仓库后安全中止。",
                     )
                     db.commit()
+                    job_event_bus.publish(f"crawl:{job.id}")
+                    if any_template_changed:
+                        app_cache.invalidate("templates")
                     return
 
+                processed_done += 1
                 job.current_target = repo_input
-                db.commit()
-                t0 = time.perf_counter()
-
-                def _stage_cb(stage: str, msg: str, level: str = "INFO"):
+                for lvl, stg, msg in buffered_logs:
                     self._append_log(
-                        db,
-                        job,
-                        level=level,
-                        stage=stage,
-                        target=repo_input,
-                        message=msg,
+                        db, job, level=lvl, stage=stg, target=repo_input, message=msg
                     )
-                    db.commit()
 
-                try:
-                    data = await crawl_github_repo(
-                        repo_input,
-                        require_qualified=not is_seed,
-                        on_stage=_stage_cb,
-                    )
-                    elapsed_ms = int((time.perf_counter() - t0) * 1000)
-
-                    if data is None:
-                        job.skipped_count += 1
-                        db.add(
-                            CrawlJobItem(
-                                job_id=job.id,
-                                repo_full_name=repo_input,
-                                outcome="skipped",
-                                duration_ms=elapsed_ms,
-                                message="未通过动效模板准入过滤（引擎本体或非动效项目）",
-                            )
-                        )
-                    else:
-                        existing = (
-                            db.query(Template)
-                            .filter(Template.slug == data["slug"])
-                            .first()
-                        )
-                        if existing:
-                            apply_dict_to_template(existing, data)
-                            job.updated_count += 1
-                            outcome = "updated"
-                            r_status = existing.review_status
-                            msg = f"已更新模板元数据（{data['framework']}，媒体={data['media'].get('status')}）"
-                        else:
-                            init_status = "published" if auto_pub else "pending"
-                            new_tpl = apply_dict_to_template(
-                                Template(), data, review_status=init_status
-                            )
-                            db.add(new_tpl)
-                            job.created_count += 1
-                            outcome = "created"
-                            r_status = init_status
-                            msg = f"已入库新模板（{data['framework']}，状态={init_status}，媒体={data['media'].get('status')}）"
-
-                        db.add(
-                            CrawlJobItem(
-                                job_id=job.id,
-                                repo_full_name=data["repoFullName"],
-                                template_slug=data["slug"],
-                                template_title=data["title"],
-                                framework=data["framework"],
-                                outcome=outcome,
-                                review_status=r_status,
-                                media_status=data["media"].get("status"),
-                                duration_ms=elapsed_ms,
-                                message=msg,
-                            )
-                        )
-                        self._append_log(
-                            db,
-                            job,
-                            level="SUCCESS",
-                            stage="save",
-                            target=data["repoFullName"],
-                            message=f"{'新增' if outcome == 'created' else '更新'}：{data['title']}（{elapsed_ms}ms）",
-                        )
-                except Exception as exc:
-                    elapsed_ms = int((time.perf_counter() - t0) * 1000)
+                if err_msg is not None:
                     job.failed_count += 1
-                    err_msg = str(exc)
                     db.add(
                         CrawlJobItem(
                             job_id=job.id,
@@ -458,12 +469,73 @@ class CrawlTaskManager:
                         target=repo_input,
                         message=f"采集失败：{err_msg}",
                     )
-                finally:
-                    job.processed_count = idx
-                    job.progress_percent = min(
-                        99, 12 + int((idx / len(repo_targets)) * 87)
+                elif data is None:
+                    job.skipped_count += 1
+                    db.add(
+                        CrawlJobItem(
+                            job_id=job.id,
+                            repo_full_name=repo_input,
+                            outcome="skipped",
+                            duration_ms=elapsed_ms,
+                            message="未通过动效模板准入过滤（引擎本体或非动效项目）",
+                        )
                     )
-                    db.commit()
+                else:
+                    existing = (
+                        db.query(Template)
+                        .filter(Template.slug == data["slug"])
+                        .first()
+                    )
+                    if existing:
+                        apply_dict_to_template(existing, data)
+                        job.updated_count += 1
+                        outcome = "updated"
+                        r_status = existing.review_status
+                        msg = f"已更新模板元数据（{data['framework']}，媒体={data['media'].get('status')}）"
+                    else:
+                        init_status = "published" if auto_pub else "pending"
+                        new_tpl = apply_dict_to_template(
+                            Template(), data, review_status=init_status
+                        )
+                        db.add(new_tpl)
+                        job.created_count += 1
+                        outcome = "created"
+                        r_status = init_status
+                        msg = f"已入库新模板（{data['framework']}，状态={init_status}，媒体={data['media'].get('status')}）"
+
+                    any_template_changed = True
+                    db.add(
+                        CrawlJobItem(
+                            job_id=job.id,
+                            repo_full_name=data["repoFullName"],
+                            template_slug=data["slug"],
+                            template_title=data["title"],
+                            framework=data["framework"],
+                            outcome=outcome,
+                            review_status=r_status,
+                            media_status=data["media"].get("status"),
+                            duration_ms=elapsed_ms,
+                            message=msg,
+                        )
+                    )
+                    self._append_log(
+                        db,
+                        job,
+                        level="SUCCESS",
+                        stage="save",
+                        target=data["repoFullName"],
+                        message=f"{'新增' if outcome == 'created' else '更新'}：{data['title']}（{elapsed_ms}ms）",
+                    )
+
+                job.processed_count = processed_done
+                job.progress_percent = min(
+                    99, 12 + int((processed_done / len(repo_targets)) * 87)
+                )
+                db.commit()
+                job_event_bus.publish(f"crawl:{job.id}")
+
+            if any_template_changed:
+                app_cache.invalidate("templates")
 
             # 汇总终态
             if job.failed_count == 0:
@@ -486,6 +558,7 @@ class CrawlTaskManager:
                 message=f"采集任务结束（{job.status}）：新增 {job.created_count}，更新 {job.updated_count}，跳过 {job.skipped_count}，失败 {job.failed_count}。",
             )
             db.commit()
+            job_event_bus.publish(f"crawl:{job.id}")
         except Exception as exc:
             job = db.query(CrawlJob).filter(CrawlJob.id == job_id).first()
             if job:
@@ -502,14 +575,18 @@ class CrawlTaskManager:
                     message=f"采集执行器异常：{exc}",
                 )
                 db.commit()
+                job_event_bus.publish(f"crawl:{job.id}")
         finally:
             db.close()
 
     async def _scheduler_loop(self) -> None:
-        """轻量内置定时调度协程：每 30 秒扫描一次到期计划并防重入"""
+        """轻量内置定时调度协程：每 30 秒扫描一次到期计划并防重入（DB 扫描下沉线程池，协程调度回归主事件循环）"""
+        self._loop = asyncio.get_running_loop()
         while not self._stop_scheduler.is_set():
             try:
-                self._tick_due_schedules()
+                due_job_ids = await asyncio.to_thread(self._tick_due_schedules)
+                for jid in due_job_ids:
+                    self._schedule_job_task(jid)
             except Exception as exc:
                 print(f"[MotionCopy Scheduler] 调度扫描异常：{exc}")
             try:
@@ -517,8 +594,10 @@ class CrawlTaskManager:
             except asyncio.TimeoutError:
                 pass
 
-    def _tick_due_schedules(self) -> None:
+    def _tick_due_schedules(self) -> list[int]:
+        """在子线程中执行纯 DB 扫描与任务落库，返回待在主事件循环启动的 job_id 列表。"""
         db = SessionLocal()
+        created_job_ids: list[int] = []
         try:
             now = _utcnow()
             schedules = (
@@ -545,7 +624,7 @@ class CrawlTaskManager:
                     if prev_job and prev_job.status in ("queued", "running"):
                         continue
 
-                job = self.enqueue_job(
+                job = self._create_job_record(
                     db,
                     trigger_type="scheduled",
                     target=f"schedule:{sched.name}",
@@ -559,6 +638,8 @@ class CrawlTaskManager:
                 sched.last_job_id = job.id
                 sched.next_run_at = now + timedelta(minutes=sched.interval_minutes)
                 db.commit()
+                created_job_ids.append(job.id)
+            return created_job_ids
         finally:
             db.close()
 
