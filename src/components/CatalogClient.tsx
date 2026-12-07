@@ -21,6 +21,7 @@ import { HeroFlowDiagram } from "./HeroFlowDiagram";
 import { MasonryGrid } from "./MasonryGrid";
 import { TemplateDrawer } from "./TemplateDrawer";
 import { IngestWizard } from "./IngestWizard";
+import { ThemedSelect } from "./ThemedSelect";
 import { useFavorites } from "@/lib/use-favorites";
 
 interface CatalogClientProps {
@@ -633,30 +634,29 @@ export function CatalogClient({
                 ))}
               </div>
 
-              <select
+              <ThemedSelect
                 value={framework}
-                onChange={(e) => setFramework(e.target.value)}
-                aria-label="按技术框架筛选"
-                className="cursor-pointer rounded-full border border-[#DFDAD0] bg-white px-3 py-1.5 text-xs font-medium text-[#181818] focus:border-[#181818] focus:outline-none"
-              >
-                {FRAMEWORK_OPTIONS.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.label}
-                  </option>
-                ))}
-              </select>
+                onChange={setFramework}
+                ariaLabel="按技术框架筛选"
+                size="sm"
+                options={FRAMEWORK_OPTIONS.map((f) => ({
+                  value: f.id,
+                  label: f.label,
+                }))}
+              />
 
-              <select
+              <ThemedSelect
                 value={sortBy}
-                onChange={(e) => setSortBy(e.target.value as SortOption)}
-                aria-label="排序方式"
-                className="cursor-pointer rounded-full border border-[#DFDAD0] bg-white px-3 py-1.5 text-xs font-medium text-[#181818] focus:border-[#181818] focus:outline-none"
-              >
-                <option value="recommended">默认推荐</option>
-                <option value="stars">Star 最多</option>
-                <option value="variables">可调参数最全</option>
-                <option value="latest">最近更新</option>
-              </select>
+                onChange={(v) => setSortBy(v as SortOption)}
+                ariaLabel="排序方式"
+                size="sm"
+                options={[
+                  { value: "recommended", label: "默认推荐" },
+                  { value: "stars", label: "Star 最多" },
+                  { value: "variables", label: "可调参数最全" },
+                  { value: "latest", label: "最近更新" },
+                ]}
+              />
             </div>
           </div>
 

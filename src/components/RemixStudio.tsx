@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   BookmarkPlus,
   Check,
@@ -66,13 +66,23 @@ export function RemixStudio({
   const [draftName, setDraftName] = useState("");
   const [savingDraft, setSavingDraft] = useState(false);
 
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+    };
+  }, []);
+
   useEffect(() => {
     setConfig({
       ...createDefaultRemixConfig(template, loadSavedPrefs()),
       ...initialConfig,
     });
     setCopied(false);
-  }, [template, initialConfig]);
+    // 仅在切换模板或传入新草稿时重置，避免父组件重渲染覆盖用户编辑态
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [template.slug, initialConfig]);
 
   useEffect(() => {
     try {
@@ -100,11 +110,15 @@ export function RemixStudio({
       await navigator.clipboard.writeText(prompt);
       setCopied(true);
       onCopied?.(`已复制「${template.title}」成品 Remix Prompt`);
-      setTimeout(() => setCopied(false), 1800);
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = setTimeout(() => setCopied(false), 1800);
     } catch {
       onCopied?.("复制失败，请检查浏览器剪贴板权限");
     }
   }
+
+  const copyPromptRef = useRef(handleCopyPrompt);
+  copyPromptRef.current = handleCopyPrompt;
 
   async function handleSaveDraft() {
     if (!onSaveDraft) return;
@@ -135,12 +149,12 @@ export function RemixStudio({
       }
       if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === "c") {
         e.preventDefault();
-        void handleCopyPrompt();
+        void copyPromptRef.current();
       }
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  });
+  }, [enableCopyShortcut]);
 
   function updateVar(id: string, value: string | number | boolean) {
     setConfig((prev) => ({

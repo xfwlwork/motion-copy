@@ -5,18 +5,17 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useState,
 } from "react";
 import type { UserPublic } from "@/types/template";
 import { apiFetch, getStoredToken, setStoredToken } from "@/lib/api-client";
 import { useTheme } from "./ThemeContext";
 
-interface AuthContextValue {
+interface AuthStateValue {
   user: UserPublic | null;
   loading: boolean;
   hasAdmin: boolean;
-  loginModalOpen: boolean;
-  setLoginModalOpen: (open: boolean) => void;
   hasPermission: (perm: string) => boolean;
   hasAnyAdminPermission: boolean;
   login: (account: string, password: string) => Promise<UserPublic>;
@@ -26,7 +25,13 @@ interface AuthContextValue {
   syncThemePreferences: (presetId: string, accentColor: string | null) => Promise<void>;
 }
 
-const AuthContext = createContext<AuthContextValue | null>(null);
+interface LoginModalContextValue {
+  loginModalOpen: boolean;
+  setLoginModalOpen: (open: boolean) => void;
+}
+
+const AuthContext = createContext<AuthStateValue | null>(null);
+const LoginModalContext = createContext<LoginModalContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<UserPublic | null>(null);
@@ -48,14 +53,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const refreshMe = useCallback(async () => {
     const token = getStoredToken();
-    await refreshBootstrap();
     if (!token) {
+      await refreshBootstrap();
       setUser(null);
       setLoading(false);
       return;
     }
+    // 并行发起 bootstrap 与 /auth/me，消除 1 个串行 RTT Waterfall
     try {
-      const me = await apiFetch<UserPublic>("/auth/me");
+      const [, me] = await Promise.all([
+        refreshBootstrap(),
+        apiFetch<UserPublic>("/auth/me"),
+      ]);
       setUser(me);
       hydrateFromRemote(me.theme_preset, me.accent_color);
     } catch {
@@ -81,11 +90,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       );
       setStoredToken(res.access_token);
       setUser(res.user);
+      setHasAdmin(true);
       hydrateFromRemote(res.user.theme_preset, res.user.accent_color);
-      await refreshBootstrap();
       return res.user;
     },
-    [hydrateFromRemote, refreshBootstrap]
+    [hydrateFromRemote]
   );
 
   const register = useCallback(
@@ -99,10 +108,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       );
       setStoredToken(res.access_token);
       setUser(res.user);
-      await refreshBootstrap();
+      setHasAdmin(true);
       return res.user;
     },
-    [refreshBootstrap]
+    []
   );
 
   const logout = useCallback(() => {
@@ -136,30 +145,61 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [user]
   );
 
+  const authValue = useMemo<AuthStateValue>(
+    () => ({
+      user,
+      loading,
+      hasAdmin,
+      hasPermission,
+      hasAnyAdminPermission,
+      login,
+      register,
+      logout,
+      refreshMe,
+      syncThemePreferences,
+    }),
+    [
+      user,
+      loading,
+      hasAdmin,
+      hasPermission,
+      hasAnyAdminPermission,
+      login,
+      register,
+      logout,
+      refreshMe,
+      syncThemePreferences,
+    ]
+  );
+
+  const modalValue = useMemo<LoginModalContextValue>(
+    () => ({ loginModalOpen, setLoginModalOpen }),
+    [loginModalOpen]
+  );
+
   return (
-    <AuthContext.Provider
-      value={{
-        user,
-        loading,
-        hasAdmin,
-        loginModalOpen,
-        setLoginModalOpen,
-        hasPermission,
-        hasAnyAdminPermission,
-        login,
-        register,
-        logout,
-        refreshMe,
-        syncThemePreferences,
-      }}
-    >
-      {children}
+    <AuthContext.Provider value={authValue}>
+      <LoginModalContext.Provider value={modalValue}>
+        {children}
+      </LoginModalContext.Provider>
     </AuthContext.Provider>
   );
 }
 
-export function useAuth() {
+export function useAuthState() {
   const ctx = useContext(AuthContext);
-  if (!ctx) throw new Error("useAuth must be used inside AuthProvider");
+  if (!ctx) throw new Error("useAuthState must be used inside AuthProvider");
   return ctx;
+}
+
+export function useLoginModal() {
+  const ctx = useContext(LoginModalContext);
+  if (!ctx) throw new Error("useLoginModal must be used inside AuthProvider");
+  return ctx;
+}
+
+export function useAuth() {
+  const auth = useAuthState();
+  const modal = useLoginModal();
+  return useMemo(() => ({ ...auth, ...modal }), [auth, modal]);
 }

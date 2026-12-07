@@ -88,7 +88,14 @@ const GIF_PALETTE = (() => {
   return pal;
 })();
 
-/** 将 RGBA 像素数组量化为 256 色调色板索引 */
+const QUANT_CHANNEL_LUT = new Uint8Array(256);
+const QUANT_GRAY_LUT = new Uint8Array(256);
+for (let v = 0; v < 256; v++) {
+  QUANT_CHANNEL_LUT[v] = Math.round(v / 51);
+  QUANT_GRAY_LUT[v] = 216 + Math.round((v * 39) / 255);
+}
+
+/** 将 RGBA 像素数组量化为 256 色调色板索引（查表加速，零内循环浮点除法） */
 export function quantizeRgbaToPalette(rgba: Uint8ClampedArray): Uint8Array {
   const pixelCount = rgba.length >> 2;
   const indices = new Uint8Array(pixelCount);
@@ -100,34 +107,53 @@ export function quantizeRgbaToPalette(rgba: Uint8ClampedArray): Uint8Array {
     const minC = r < g ? (r < b ? r : b) : g < b ? g : b;
     if (maxC - minC <= 12) {
       const lum = (r * 77 + g * 150 + b * 29) >> 8;
-      indices[i] = 216 + Math.round((lum * 39) / 255);
+      indices[i] = QUANT_GRAY_LUT[lum];
     } else {
-      const ri = Math.round(r / 51);
-      const gi = Math.round(g / 51);
-      const bi = Math.round(b / 51);
-      indices[i] = ri * 36 + gi * 6 + bi;
+      indices[i] =
+        QUANT_CHANNEL_LUT[r] * 36 +
+        QUANT_CHANNEL_LUT[g] * 6 +
+        QUANT_CHANNEL_LUT[b];
     }
   }
   return indices;
 }
 
-/** 标准 GIF LZW 压缩（minCodeSize = 8），输出分块后的字节数组 */
-function encodeLzw(indices: Uint8Array): Uint8Array {
+const LZW_HASH_SIZE = 8192;
+const LZW_HASH_MASK = LZW_HASH_SIZE - 1;
+// 模块级可复用开放寻址哈希表（单线程/Worker 内部串行调用，零每帧分配）
+const lzwKeys = new Int32Array(LZW_HASH_SIZE);
+const lzwVals = new Uint16Array(LZW_HASH_SIZE);
+
+/** 标准 GIF LZW 压缩（minCodeSize = 8），定长开放寻址哈希表 + Uint8Array 缓冲 */
+export function encodeLzw(indices: Uint8Array): Uint8Array {
   const minCodeSize = 8;
   const clearCode = 1 << minCodeSize; // 256
   const eoiCode = clearCode + 1; // 257
 
-  const out: number[] = [minCodeSize];
+  let outCap = Math.max(1024, (indices.length >> 1) + 512);
+  let outBuf = new Uint8Array(outCap);
+  let outPos = 0;
+  outBuf[outPos++] = minCodeSize;
+
+  const ensureCap = (need: number) => {
+    if (outPos + need <= outCap) return;
+    while (outPos + need > outCap) outCap <<= 1;
+    const next = new Uint8Array(outCap);
+    next.set(outBuf.subarray(0, outPos));
+    outBuf = next;
+  };
+
   const block = new Uint8Array(255);
   let blockLen = 0;
-
   let bitBuf = 0;
   let bitCount = 0;
 
   const flushBlock = () => {
     if (blockLen > 0) {
-      out.push(blockLen);
-      for (let i = 0; i < blockLen; i++) out.push(block[i]);
+      ensureCap(blockLen + 2);
+      outBuf[outPos++] = blockLen;
+      outBuf.set(block.subarray(0, blockLen), outPos);
+      outPos += blockLen;
       blockLen = 0;
     }
   };
@@ -143,32 +169,48 @@ function encodeLzw(indices: Uint8Array): Uint8Array {
     }
   };
 
-  const dict = new Map<number, number>();
+  lzwKeys.fill(-1);
   let codeSize = minCodeSize + 1; // 9
   let nextCode = eoiCode + 1; // 258
+  let codeLimit = 1 << codeSize;
 
   emitCode(clearCode, codeSize);
 
-  if (indices.length > 0) {
+  const len = indices.length;
+  if (len > 0) {
     let prefix = indices[0];
-    for (let i = 1; i < indices.length; i++) {
+    for (let i = 1; i < len; i++) {
       const k = indices[i];
       const key = (prefix << 8) | k;
-      const found = dict.get(key);
-      if (found !== undefined) {
+      let slot = ((key * 2654435761) >>> 19) & LZW_HASH_MASK;
+      let found = -1;
+      while (true) {
+        const existing = lzwKeys[slot];
+        if (existing === -1) break;
+        if (existing === key) {
+          found = lzwVals[slot];
+          break;
+        }
+        slot = (slot + 1) & LZW_HASH_MASK;
+      }
+
+      if (found !== -1) {
         prefix = found;
       } else {
         emitCode(prefix, codeSize);
         if (nextCode < 4096) {
-          dict.set(key, nextCode++);
-          if (nextCode > 1 << codeSize && codeSize < 12) {
+          lzwKeys[slot] = key;
+          lzwVals[slot] = nextCode++;
+          if (nextCode > codeLimit && codeSize < 12) {
             codeSize++;
+            codeLimit = 1 << codeSize;
           }
         } else {
           emitCode(clearCode, codeSize);
-          dict.clear();
+          lzwKeys.fill(-1);
           codeSize = minCodeSize + 1;
           nextCode = eoiCode + 1;
+          codeLimit = 1 << codeSize;
         }
         prefix = k;
       }
@@ -181,83 +223,114 @@ function encodeLzw(indices: Uint8Array): Uint8Array {
     block[blockLen++] = bitBuf & 0xff;
   }
   flushBlock();
-  out.push(0x00); // Block Terminator
-  return new Uint8Array(out);
+  ensureCap(1);
+  outBuf[outPos++] = 0x00; // Block Terminator
+  return outBuf.subarray(0, outPos).slice();
 }
 
-/** 将多帧量化索引拼装为可无限循环的标准 GIF89a 二进制数据 */
+export interface GifStreamEncoder {
+  addIndexedFrame(indices: Uint8Array): void;
+  addRgbaFrame(rgba: Uint8ClampedArray): void;
+  finishChunks(): Uint8Array[];
+  finishBlob(): Blob;
+}
+
+/** 流式 GIF89a 编码器：每帧即刻 LZW 压缩释放像素内存，最终零拷贝拼装 Blob */
+export function createGifStreamEncoder(
+  width: number,
+  height: number,
+  delayCs: number
+): GifStreamEncoder {
+  const chunks: Uint8Array[] = [];
+  const safeDelay = Math.max(2, Math.min(65535, Math.round(delayCs)));
+
+  // Header + LSD + GCT + NETSCAPE2.0
+  chunks.push(
+    new Uint8Array([
+      0x47, 0x49, 0x46, 0x38, 0x39, 0x61,
+      width & 0xff,
+      (width >> 8) & 0xff,
+      height & 0xff,
+      (height >> 8) & 0xff,
+      0xf7,
+      0x00,
+      0x00,
+    ])
+  );
+  chunks.push(GIF_PALETTE);
+  chunks.push(
+    new Uint8Array([
+      0x21, 0xff, 0x0b,
+      0x4e, 0x45, 0x54, 0x53, 0x43, 0x41, 0x50, 0x45, 0x32, 0x2e, 0x30,
+      0x03, 0x01, 0x00, 0x00, 0x00,
+    ])
+  );
+
+  const frameHeader = new Uint8Array([
+    0x21, 0xf9, 0x04,
+    0x04,
+    safeDelay & 0xff,
+    (safeDelay >> 8) & 0xff,
+    0x00,
+    0x00,
+    0x2c,
+    0x00, 0x00,
+    0x00, 0x00,
+    width & 0xff,
+    (width >> 8) & 0xff,
+    height & 0xff,
+    (height >> 8) & 0xff,
+    0x00,
+  ]);
+
+  let finished = false;
+  const finalize = () => {
+    if (!finished) {
+      chunks.push(new Uint8Array([0x3b]));
+      finished = true;
+    }
+  };
+
+  return {
+    addIndexedFrame(indices: Uint8Array) {
+      chunks.push(frameHeader);
+      chunks.push(encodeLzw(indices));
+    },
+    addRgbaFrame(rgba: Uint8ClampedArray) {
+      const idx = quantizeRgbaToPalette(rgba);
+      chunks.push(frameHeader);
+      chunks.push(encodeLzw(idx));
+    },
+    finishChunks() {
+      finalize();
+      return chunks;
+    },
+    finishBlob() {
+      finalize();
+      return new Blob(chunks as BlobPart[], { type: "image/gif" });
+    },
+  };
+}
+
+/** 将多帧量化索引拼装为可无限循环的标准 GIF89a 二进制数据（保留兼容接口） */
 export function encodeGif89a(
   width: number,
   height: number,
   frames: Uint8Array[],
   delayCs: number
 ): Uint8Array {
-  const chunks: Uint8Array[] = [];
-  const push = (arr: number[] | Uint8Array) => {
-    chunks.push(arr instanceof Uint8Array ? arr : new Uint8Array(arr));
-  };
-
-  // 1. Header "GIF89a"
-  push([0x47, 0x49, 0x46, 0x38, 0x39, 0x61]);
-
-  // 2. Logical Screen Descriptor (Global Color Table = 256 colors)
-  push([
-    width & 0xff,
-    (width >> 8) & 0xff,
-    height & 0xff,
-    (height >> 8) & 0xff,
-    0xf7, // GCT flag=1, color res=7, sort=0, size=7 (2^(7+1)=256)
-    0x00, // background color index
-    0x00, // pixel aspect ratio
-  ]);
-
-  // 3. Global Color Table (768 bytes)
-  push(GIF_PALETTE);
-
-  // 4. NETSCAPE2.0 Application Extension (无限循环播放)
-  push([
-    0x21, 0xff, 0x0b,
-    0x4e, 0x45, 0x54, 0x53, 0x43, 0x41, 0x50, 0x45, 0x32, 0x2e, 0x30,
-    0x03, 0x01, 0x00, 0x00, 0x00,
-  ]);
-
-  const safeDelay = Math.max(2, Math.min(65535, Math.round(delayCs)));
-
-  // 5. 各帧数据
-  for (const frame of frames) {
-    // Graphic Control Extension
-    push([
-      0x21, 0xf9, 0x04,
-      0x04, // disposal=1 (do not dispose)
-      safeDelay & 0xff,
-      (safeDelay >> 8) & 0xff,
-      0x00,
-      0x00,
-    ]);
-    // Image Descriptor
-    push([
-      0x2c,
-      0x00, 0x00,
-      0x00, 0x00,
-      width & 0xff,
-      (width >> 8) & 0xff,
-      height & 0xff,
-      (height >> 8) & 0xff,
-      0x00, // no local color table, not interlaced
-    ]);
-    // LZW Compressed Image Data
-    push(encodeLzw(frame));
+  const enc = createGifStreamEncoder(width, height, delayCs);
+  for (let i = 0; i < frames.length; i++) {
+    enc.addIndexedFrame(frames[i]);
   }
-
-  // 6. GIF Trailer
-  push([0x3b]);
-
-  const totalBytes = chunks.reduce((sum, c) => sum + c.length, 0);
+  const chunks = enc.finishChunks();
+  let totalBytes = 0;
+  for (let i = 0; i < chunks.length; i++) totalBytes += chunks[i].length;
   const result = new Uint8Array(totalBytes);
   let offset = 0;
-  for (const c of chunks) {
-    result.set(c, offset);
-    offset += c.length;
+  for (let i = 0; i < chunks.length; i++) {
+    result.set(chunks[i], offset);
+    offset += chunks[i].length;
   }
   return result;
 }

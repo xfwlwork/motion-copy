@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import mimetypes
@@ -16,6 +17,7 @@ from urllib.parse import quote, urlsplit
 import httpx
 
 from ..config import Settings, settings
+from .http_pool import http_pool
 
 MediaCategory = Literal["media", "uploads"]
 
@@ -270,18 +272,17 @@ class StorageService:
         content_type: str | None = None,
         client: httpx.AsyncClient | None = None,
     ) -> StoredObject:
-        """异步写入媒体（供 GitHub 异步采集器使用）"""
+        """异步写入媒体（供 GitHub 异步采集器与工作台上传使用，避免阻塞事件循环）"""
         if self.backend_name == "local":
-            return self._save_local(category, filename, data)
+            return await asyncio.to_thread(self._save_local, category, filename, data)
 
-        request_url, headers, object_key, public_url = self._prepare_s3_put(
-            category, filename, data, content_type
+        request_url, headers, object_key, public_url = await asyncio.to_thread(
+            self._prepare_s3_put, category, filename, data, content_type
         )
-        if client is not None:
-            resp = await client.put(request_url, content=data, headers=headers, timeout=30.0)
-        else:
-            async with httpx.AsyncClient(timeout=30.0) as tmp_client:
-                resp = await tmp_client.put(request_url, content=data, headers=headers)
+        target_client = client if client is not None else http_pool.get_client()
+        resp = await target_client.put(
+            request_url, content=data, headers=headers, timeout=30.0
+        )
 
         if resp.status_code not in (200, 201, 204):
             raise RuntimeError(

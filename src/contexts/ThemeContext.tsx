@@ -5,6 +5,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useState,
 } from "react";
 
@@ -129,24 +130,21 @@ function applyThemeToDocument(
   const preset =
     THEME_PRESETS.find((p) => p.id === presetId) ?? THEME_PRESETS[0];
   const root = document.documentElement;
-  const accent = customAccent || preset.accent;
-  const accentInk = customAccent
-    ? computeContrastInk(customAccent)
-    : preset.accentInk;
-
   root.dataset.theme = preset.id;
   root.style.colorScheme = preset.isDark ? "dark" : "light";
-  root.style.setProperty("--mc-bg", preset.bg);
-  root.style.setProperty("--mc-surface", preset.surface);
-  root.style.setProperty("--mc-surface-muted", preset.surfaceMuted);
-  root.style.setProperty("--mc-sidebar", preset.sidebar);
-  root.style.setProperty("--mc-ink", preset.ink);
-  root.style.setProperty("--mc-ink-muted", preset.inkMuted);
-  root.style.setProperty("--mc-border", preset.border);
-  root.style.setProperty("--mc-accent", accent);
-  root.style.setProperty("--mc-accent-ink", accentInk);
-  root.style.setProperty("--mc-signal", customAccent || preset.signal);
-  root.style.setProperty("--mc-lime", accent);
+
+  if (customAccent) {
+    const accentInk = computeContrastInk(customAccent);
+    root.style.setProperty("--mc-accent", customAccent);
+    root.style.setProperty("--mc-accent-ink", accentInk);
+    root.style.setProperty("--mc-signal", customAccent);
+    root.style.setProperty("--mc-lime", customAccent);
+  } else {
+    root.style.removeProperty("--mc-accent");
+    root.style.removeProperty("--mc-accent-ink");
+    root.style.removeProperty("--mc-signal");
+    root.style.removeProperty("--mc-lime");
+  }
 }
 
 interface ThemeContextValue {
@@ -243,20 +241,25 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     [persist]
   );
 
-  const preset =
-    THEME_PRESETS.find((p) => p.id === presetId) ?? THEME_PRESETS[0];
+  const preset = useMemo(
+    () => THEME_PRESETS.find((p) => p.id === presetId) ?? THEME_PRESETS[0],
+    [presetId]
+  );
+
+  const contextValue = useMemo<ThemeContextValue>(
+    () => ({
+      presetId,
+      preset,
+      customAccent,
+      setPreset,
+      setCustomAccent,
+      hydrateFromRemote,
+    }),
+    [presetId, preset, customAccent, setPreset, setCustomAccent, hydrateFromRemote]
+  );
 
   return (
-    <ThemeContext.Provider
-      value={{
-        presetId,
-        preset,
-        customAccent,
-        setPreset,
-        setCustomAccent,
-        hydrateFromRemote,
-      }}
-    >
+    <ThemeContext.Provider value={contextValue}>
       {children}
     </ThemeContext.Provider>
   );

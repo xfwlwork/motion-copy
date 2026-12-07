@@ -7,19 +7,56 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 from sqlalchemy.orm import Session
+from starlette.responses import Response
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from .auth import hash_password
 from .config import settings
 from .database import Base, SessionLocal, engine
-from .models import CrawlerRule, CrawlerSchedule, Template, User
-from .routers import admin, auth, templates, workbench
+from .models import CrawlerRule, CrawlerSchedule, LlmModelConfig, Template, User
+from .routers import admin, auth, membership, templates, workbench
+from .services.credit_service import get_points_rules
+from .services.http_pool import http_pool
+from .services.membership_service import seed_default_membership_plans
+from .services.redis_client import redis_client
 from .services.serializer import apply_dict_to_template
 from .services.storage import storage_service
 from .services.task_manager import task_manager
 from .services.workbench_engine import workbench_engine
+
+
+class ConditionalGZipMiddleware:
+    """对常规 JSON/文本启用 GZip，显式跳过 SSE 流端点以免缓冲破坏实时推送。"""
+
+    def __init__(self, app: ASGIApp, minimum_size: int = 1024) -> None:
+        self.app = app
+        self.gzip = GZipMiddleware(app, minimum_size=minimum_size)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http":
+            path = scope.get("path", "")
+            headers = dict(scope.get("headers") or ())
+            accept = headers.get(b"accept", b"").decode("latin1").lower()
+            if path.endswith("/stream") or "text/event-stream" in accept:
+                await self.app(scope, receive, send)
+                return
+        await self.gzip(scope, receive, send)
+
+
+class CachedStaticFiles(StaticFiles):
+    """为不可变内容寻址的本地静态文件（/uploads 与 /media）附加长效缓存头。"""
+
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        response = await super().get_response(path, scope)
+        if response.status_code == 200:
+            response.headers.setdefault(
+                "Cache-Control", "public, max-age=31536000, immutable"
+            )
+        return response
 
 
 def _ensure_sqlite_migrations() -> None:
@@ -40,13 +77,51 @@ def _ensure_sqlite_migrations() -> None:
         ],
         "users": [
             ("membership_tier", "VARCHAR(24) NOT NULL DEFAULT 'free'"),
+            ("membership_expires_at", "DATETIME"),
             ("credits", "INTEGER NOT NULL DEFAULT 50"),
+        ],
+        "credit_logs": [
+            ("biz_type", "VARCHAR(32) NOT NULL DEFAULT 'system'"),
+            ("idempotency_key", "VARCHAR(120)"),
+            ("meta_json", "TEXT"),
         ],
         "workbench_jobs": [
             ("moderation_status", "VARCHAR(24) NOT NULL DEFAULT 'normal'"),
             ("admin_note", "TEXT"),
+            ("resolution", "VARCHAR(16)"),
+            ("target_duration", "INTEGER"),
+            ("model_id", "INTEGER"),
+            ("membership_tier", "VARCHAR(24) NOT NULL DEFAULT 'free'"),
         ],
     }
+    index_ddls = [
+        "CREATE INDEX IF NOT EXISTS ix_users_role_active ON users (role, is_active)",
+        "CREATE INDEX IF NOT EXISTS ix_users_created_at ON users (created_at)",
+        "CREATE INDEX IF NOT EXISTS ix_tpl_status_fw ON templates (review_status, framework)",
+        "CREATE INDEX IF NOT EXISTS ix_tpl_status_featured_stars ON templates (review_status, is_featured, stars)",
+        "CREATE INDEX IF NOT EXISTS ix_tpl_status_updated ON templates (review_status, updated_at)",
+        "CREATE INDEX IF NOT EXISTS ix_fav_user_created ON favorites (user_id, created_at)",
+        "CREATE INDEX IF NOT EXISTS ix_draft_user_updated ON remix_drafts (user_id, updated_at)",
+        "CREATE INDEX IF NOT EXISTS ix_cjob_status_started ON crawl_jobs (status, started_at)",
+        "CREATE INDEX IF NOT EXISTS ix_cjob_started ON crawl_jobs (started_at)",
+        "CREATE INDEX IF NOT EXISTS ix_cjlog_job_id_id ON crawl_job_logs (job_id, id)",
+        "CREATE INDEX IF NOT EXISTS ix_cjitem_job_id_id ON crawl_job_items (job_id, id)",
+        "CREATE INDEX IF NOT EXISTS ix_credit_user_created ON credit_logs (user_id, created_at)",
+        "CREATE INDEX IF NOT EXISTS ix_credit_biz_created ON credit_logs (biz_type, created_at)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS ix_credit_idempotency_key ON credit_logs (idempotency_key)",
+        "CREATE INDEX IF NOT EXISTS ix_checkin_user_month ON user_checkins (user_id, checkin_month)",
+        "CREATE INDEX IF NOT EXISTS ix_checkin_date ON user_checkins (checkin_date)",
+        "CREATE INDEX IF NOT EXISTS ix_plan_enabled_order ON membership_plans (is_enabled, sort_order, id)",
+        "CREATE INDEX IF NOT EXISTS ix_redeem_status_created ON redemption_codes (status, created_at)",
+        "CREATE INDEX IF NOT EXISTS ix_redeem_batch ON redemption_codes (batch_no)",
+        "CREATE INDEX IF NOT EXISTS ix_order_user_created ON membership_orders (user_id, created_at)",
+        "CREATE INDEX IF NOT EXISTS ix_order_status_created ON membership_orders (status, created_at)",
+        "CREATE INDEX IF NOT EXISTS ix_wb_user_status ON workbench_jobs (user_id, status)",
+        "CREATE INDEX IF NOT EXISTS ix_wb_user_created ON workbench_jobs (user_id, created_at, id)",
+        "CREATE INDEX IF NOT EXISTS ix_wb_status_prio_id ON workbench_jobs (status, priority, id)",
+        "CREATE INDEX IF NOT EXISTS ix_wb_created_id ON workbench_jobs (created_at, id)",
+        "CREATE INDEX IF NOT EXISTS ix_llm_enabled_order ON llm_model_configs (is_enabled, is_default, sort_order, id)",
+    ]
     with engine.begin() as conn:
         for table_name, cols in migrations.items():
             rows = conn.execute(text(f"PRAGMA table_info({table_name})")).fetchall()
@@ -58,6 +133,8 @@ def _ensure_sqlite_migrations() -> None:
                     conn.execute(
                         text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_ddl}")
                     )
+        for ddl in index_ddls:
+            conn.execute(text(ddl))
         # 已有管理员账号若还是默认 free/50，平滑赋予 svip 与 500 积分方便测试全档位
         conn.execute(
             text(
@@ -69,7 +146,7 @@ def _ensure_sqlite_migrations() -> None:
 def _seed_initial_data(db: Session) -> None:
     """首次启动时幂等迁移已有模板库、默认采集规则与默认定时计划"""
     # 1. 从 data/templates.json 迁移已有开源模板（设为 published）
-    if db.query(Template).count() == 0 and settings.LEGACY_JSON_PATH.exists():
+    if db.query(Template.id).first() is None and settings.LEGACY_JSON_PATH.exists():
         try:
             raw = json.loads(settings.LEGACY_JSON_PATH.read_text(encoding="utf-8"))
             items = raw.get("items", [])
@@ -128,7 +205,7 @@ def _seed_initial_data(db: Session) -> None:
         db.commit()
 
     # 3. 首次初始化默认定时采集计划（每 6 小时自动增量发现新模板，默认先审后发）
-    if db.query(CrawlerSchedule).count() == 0:
+    if db.query(CrawlerSchedule.id).first() is None:
         now = datetime.now(timezone.utc)
         db.add(
             CrawlerSchedule(
@@ -159,6 +236,30 @@ def _seed_initial_data(db: Session) -> None:
         )
         db.commit()
 
+    # 5. 若数据库尚无 LLM 模型配置且环境变量已配置 LLM_API_KEY，自动导入一条默认启用模型
+    if db.query(LlmModelConfig.id).first() is None and settings.LLM_API_KEY:
+        db.add(
+            LlmModelConfig(
+                name=settings.LLM_MODEL,
+                provider_label="环境变量默认",
+                base_url=settings.LLM_API_BASE_URL,
+                api_key=settings.LLM_API_KEY,
+                model_id=settings.LLM_MODEL,
+                min_membership_tier="free",
+                is_enabled=True,
+                is_default=True,
+                sort_order=10,
+                timeout_seconds=int(max(5, min(120, round(settings.LLM_TIMEOUT_SECONDS)))),
+                description="自动继承自根目录 .env.local 的默认 OpenAI 兼容模型",
+            )
+        )
+        db.commit()
+
+
+    # 6. 初始化默认积分/签到规则与三档会员套餐（幂等）
+    get_points_rules(db)
+    seed_default_membership_plans(db)
+
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
@@ -177,6 +278,7 @@ async def lifespan(_app: FastAPI):
     finally:
         await workbench_engine.stop()
         await task_manager.stop_scheduler()
+        await http_pool.aclose()
 
 
 app = FastAPI(
@@ -186,6 +288,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+app.add_middleware(ConditionalGZipMiddleware, minimum_size=1024)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
@@ -197,8 +300,14 @@ app.add_middleware(
 settings.PUBLIC_UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
 app.mount(
     "/uploads",
-    StaticFiles(directory=str(settings.PUBLIC_UPLOADS_DIR)),
+    CachedStaticFiles(directory=str(settings.PUBLIC_UPLOADS_DIR)),
     name="uploads",
+)
+settings.PUBLIC_MEDIA_DIR.mkdir(parents=True, exist_ok=True)
+app.mount(
+    "/media",
+    CachedStaticFiles(directory=str(settings.PUBLIC_MEDIA_DIR)),
+    name="media",
 )
 
 
@@ -209,10 +318,12 @@ def health_check():
         "service": "motioncopy-fastapi",
         "version": settings.APP_VERSION,
         "storage": storage_service.backend_name,
+        "redis": redis_client.health_info(),
     }
 
 
 app.include_router(auth.router, prefix="/api/v1")
+app.include_router(membership.router, prefix="/api/v1")
 app.include_router(templates.router, prefix="/api/v1")
 app.include_router(workbench.router, prefix="/api/v1")
 app.include_router(admin.router, prefix="/api/v1")

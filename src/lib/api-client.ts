@@ -39,6 +39,14 @@ export class ApiError extends Error {
   }
 }
 
+export function isAbortError(err: unknown): boolean {
+  return (
+    err instanceof DOMException
+      ? err.name === "AbortError"
+      : Boolean(err && typeof err === "object" && (err as { name?: string }).name === "AbortError")
+  );
+}
+
 export async function apiFetch<T>(
   path: string,
   options: RequestInit = {}
@@ -55,7 +63,7 @@ export async function apiFetch<T>(
   const res = await fetch(`/api/v1${path}`, {
     ...options,
     headers,
-    cache: "no-store",
+    cache: options.cache ?? "no-store",
   });
 
   if (!res.ok) {
@@ -86,4 +94,73 @@ export async function apiFetch<T>(
     return undefined as T;
   }
   return (await res.json()) as T;
+}
+
+// 轻量客户端只读缓存（TTL + 并发 in-flight Promise 去重，消除跨页重复拉取）
+const clientCache = new Map<string, { expiresAt: number; data: unknown }>();
+const inFlightRequests = new Map<string, Promise<unknown>>();
+
+export async function cachedApiFetch<T>(
+  path: string,
+  ttlMs = 60_000,
+  options: RequestInit = {}
+): Promise<T> {
+  const { signal, ...restOptions } = options;
+  if (signal?.aborted) {
+    throw new DOMException("Aborted", "AbortError");
+  }
+
+  const now = Date.now();
+  const hit = clientCache.get(path);
+  if (hit && hit.expiresAt > now) {
+    return hit.data as T;
+  }
+
+  // 底层共享请求绝不绑定单个调用方的 AbortSignal，避免 React StrictMode 模拟卸载或切页误杀其他订阅者
+  let shared = inFlightRequests.get(path) as Promise<T> | undefined;
+  if (!shared) {
+    shared = apiFetch<T>(path, {
+      ...restOptions,
+      cache: restOptions.cache ?? "no-store",
+    })
+      .then((data) => {
+        clientCache.set(path, { expiresAt: Date.now() + ttlMs, data });
+        return data;
+      })
+      .finally(() => {
+        inFlightRequests.delete(path);
+      });
+    inFlightRequests.set(path, shared);
+  }
+
+  if (!signal) {
+    return shared;
+  }
+
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    shared.then(
+      (val) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(val);
+      },
+      (err) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      }
+    );
+  });
+}
+
+export function invalidateApiCache(prefix?: string): void {
+  if (!prefix) {
+    clientCache.clear();
+    return;
+  }
+  for (const key of clientCache.keys()) {
+    if (key.startsWith(prefix)) clientCache.delete(key);
+  }
 }

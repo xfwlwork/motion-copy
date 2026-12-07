@@ -25,6 +25,7 @@ import type {
 } from "@/types/template";
 import { apiFetch, getStoredToken } from "@/lib/api-client";
 import { AdminPagination } from "@/components/AdminPagination";
+import { ThemedSelect } from "@/components/ThemedSelect";
 
 interface PaginatedResponse<T> {
   total: number;
@@ -131,49 +132,75 @@ export default function AdminCrawlerPage() {
   const [ruleNote, setRuleNote] = useState("");
 
   const [toast, setToast] = useState<string | null>(null);
+  const [debouncedRulesQ, setDebouncedRulesQ] = useState("");
   const logsEndRef = useRef<HTMLDivElement>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedRulesQ(rulesQ.trim()), 250);
+    return () => clearTimeout(timer);
+  }, [rulesQ]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast((c) => (c === msg ? null : c)), 2800);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(
+      () => setToast((c) => (c === msg ? null : c)),
+      2800
+    );
   }, []);
 
-  const loadRules = useCallback(async () => {
-    const params = new URLSearchParams({
-      page: String(rulesPage),
-      page_size: String(rulesPageSize),
-      rule_type: rulesTypeFilter,
-    });
-    if (rulesQ.trim()) params.set("q", rulesQ.trim());
-    const res = await apiFetch<PaginatedResponse<CrawlerRuleRecord>>(
-      `/admin/crawler/rules?${params.toString()}`
-    );
-    setRules(res.items);
-    setRulesTotal(res.total);
-    setRulesTotalPages(res.total_pages);
-  }, [rulesPage, rulesPageSize, rulesTypeFilter, rulesQ]);
+  const loadRules = useCallback(
+    async (signal?: AbortSignal) => {
+      const params = new URLSearchParams({
+        page: String(rulesPage),
+        page_size: String(rulesPageSize),
+        rule_type: rulesTypeFilter,
+      });
+      if (debouncedRulesQ) params.set("q", debouncedRulesQ);
+      const res = await apiFetch<PaginatedResponse<CrawlerRuleRecord>>(
+        `/admin/crawler/rules?${params.toString()}`,
+        { signal }
+      );
+      setRules(res.items);
+      setRulesTotal(res.total);
+      setRulesTotalPages(res.total_pages);
+    },
+    [rulesPage, rulesPageSize, rulesTypeFilter, debouncedRulesQ]
+  );
 
-  const loadJobs = useCallback(async () => {
-    const params = new URLSearchParams({
-      page: String(jobsPage),
-      page_size: String(jobsPageSize),
-      status: jobsStatusFilter,
-    });
-    const res = await apiFetch<PaginatedResponse<CrawlJobRecord>>(
-      `/admin/crawler/jobs?${params.toString()}`
-    );
-    setJobs(res.items);
-    setJobsTotal(res.total);
-    setJobsTotalPages(res.total_pages);
-    setSelectedJobId((prev) => {
-      if (prev !== null && res.items.some((j) => j.id === prev)) return prev;
-      return res.items[0]?.id ?? prev;
-    });
-  }, [jobsPage, jobsPageSize, jobsStatusFilter]);
+  const loadJobs = useCallback(
+    async (signal?: AbortSignal) => {
+      const params = new URLSearchParams({
+        page: String(jobsPage),
+        page_size: String(jobsPageSize),
+        status: jobsStatusFilter,
+      });
+      const res = await apiFetch<PaginatedResponse<CrawlJobRecord>>(
+        `/admin/crawler/jobs?${params.toString()}`,
+        { signal }
+      );
+      setJobs(res.items);
+      setJobsTotal(res.total);
+      setJobsTotalPages(res.total_pages);
+      setSelectedJobId((prev) => {
+        if (prev !== null && res.items.some((j) => j.id === prev)) return prev;
+        return res.items[0]?.id ?? prev;
+      });
+    },
+    [jobsPage, jobsPageSize, jobsStatusFilter]
+  );
 
-  const loadSchedules = useCallback(async () => {
+  const loadSchedules = useCallback(async (signal?: AbortSignal) => {
     const sList = await apiFetch<CrawlerScheduleRecord[]>(
-      "/admin/crawler/schedules"
+      "/admin/crawler/schedules",
+      { signal }
     );
     setSchedules(sList);
   }, []);
@@ -182,19 +209,28 @@ export default function AdminCrawlerPage() {
     await Promise.all([loadRules(), loadJobs(), loadSchedules()]);
   }, [loadRules, loadJobs, loadSchedules]);
 
+  const loadAllRef = useRef(loadAll);
+  loadAllRef.current = loadAll;
+
   useEffect(() => {
-    void loadRules();
+    const ctrl = new AbortController();
+    void loadRules(ctrl.signal).catch(() => {});
+    return () => ctrl.abort();
   }, [loadRules]);
 
   useEffect(() => {
-    void loadJobs();
+    const ctrl = new AbortController();
+    void loadJobs(ctrl.signal).catch(() => {});
+    return () => ctrl.abort();
   }, [loadJobs]);
 
   useEffect(() => {
-    void loadSchedules();
+    const ctrl = new AbortController();
+    void loadSchedules(ctrl.signal).catch(() => {});
+    return () => ctrl.abort();
   }, [loadSchedules]);
 
-  // 加载选中任务详情，若未结束则自动通过 SSE 实时订阅进度（异常时降级 1.5s 轮询）
+  // 加载选中任务详情，若未结束则自动通过 SSE 实时订阅进度（依赖收敛为 [selectedJobId]，彻底消除翻页/搜规则断开 SSE）
   useEffect(() => {
     if (!selectedJobId) {
       setSelectedDetail(null);
@@ -208,7 +244,8 @@ export default function AdminCrawlerPage() {
     const syncDetailOnce = async (): Promise<CrawlJobDetailRecord | null> => {
       try {
         const d = await apiFetch<CrawlJobDetailRecord>(
-          `/admin/crawler/jobs/${selectedJobId}`
+          `/admin/crawler/jobs/${selectedJobId}`,
+          { signal: abortCtrl.signal }
         );
         if (cancelled) return null;
         setSelectedDetail(d);
@@ -224,10 +261,11 @@ export default function AdminCrawlerPage() {
     const startPollingFallback = () => {
       if (pollTimer || cancelled) return;
       pollTimer = setInterval(async () => {
+        if (document.hidden) return;
         const d = await syncDetailOnce();
         if (d && TERMINAL_STATUSES.has(d.status)) {
           if (pollTimer) clearInterval(pollTimer);
-          void loadAll();
+          void loadAllRef.current();
         }
       }, 1500);
     };
@@ -275,7 +313,7 @@ export default function AdminCrawlerPage() {
                   )
                 );
                 if (TERMINAL_STATUSES.has(payload.status)) {
-                  void loadAll();
+                  void loadAllRef.current();
                   return;
                 }
               }
@@ -298,9 +336,9 @@ export default function AdminCrawlerPage() {
       abortCtrl.abort();
       if (pollTimer) clearInterval(pollTimer);
     };
-  }, [selectedJobId, loadAll]);
+  }, [selectedJobId]);
 
-  // 有活跃任务时后台轻刷新列表，确保其他并发任务进度也保持最新
+  // 有活跃任务时后台轻刷新列表，切到后台标签页时暂停轮询
   const hasActiveJobs = useMemo(
     () => jobs.some((j) => !TERMINAL_STATUSES.has(j.status)),
     [jobs]
@@ -309,9 +347,16 @@ export default function AdminCrawlerPage() {
   useEffect(() => {
     if (!hasActiveJobs) return;
     const t = setInterval(() => {
-      void loadJobs();
+      if (!document.hidden) void loadJobs();
     }, 3000);
-    return () => clearInterval(t);
+    const onVisible = () => {
+      if (!document.hidden) void loadJobs();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [hasActiveJobs, loadJobs]);
 
   async function submitAsyncCrawl(mode: "single" | "batch") {
@@ -571,21 +616,22 @@ export default function AdminCrawlerPage() {
               采集任务（{jobsTotal}）
             </h2>
             <div className="flex items-center gap-1.5">
-              <select
+              <ThemedSelect
                 value={jobsStatusFilter}
-                onChange={(e) => {
-                  setJobsStatusFilter(e.target.value);
+                onChange={(v) => {
+                  setJobsStatusFilter(v);
                   setJobsPage(1);
                 }}
-                aria-label="任务状态筛选"
-                className="cursor-pointer rounded-full border border-[var(--mc-border)] bg-[var(--mc-surface)] px-2.5 py-1 text-[11px]"
-              >
-                <option value="all">全部状态</option>
-                <option value="running">采集中</option>
-                <option value="success">成功</option>
-                <option value="partial">部分成功</option>
-                <option value="failed">失败</option>
-              </select>
+                ariaLabel="任务状态筛选"
+                size="xs"
+                options={[
+                  { value: "all", label: "全部状态" },
+                  { value: "running", label: "采集中" },
+                  { value: "success", label: "成功" },
+                  { value: "partial", label: "部分成功" },
+                  { value: "failed", label: "失败" },
+                ]}
+              />
               <button
                 type="button"
                 onClick={() => void loadAll()}
@@ -960,29 +1006,33 @@ export default function AdminCrawlerPage() {
             placeholder="定时计划名称，如：凌晨 3 点全网增量巡检"
             className="rounded-full border border-[var(--mc-border)] bg-[var(--mc-bg)] px-4 py-2 text-xs sm:col-span-4"
           />
-          <select
-            value={schedInterval}
-            onChange={(e) => setSchedInterval(Number(e.target.value))}
-            aria-label="调度周期"
-            className="rounded-full border border-[var(--mc-border)] bg-[var(--mc-bg)] px-3 py-2 text-xs sm:col-span-2"
-          >
-            <option value={30}>每 30 分钟</option>
-            <option value={120}>每 2 小时</option>
-            <option value={360}>每 6 小时</option>
-            <option value={720}>每 12 小时</option>
-            <option value={1440}>每 24 小时</option>
-          </select>
-          <select
-            value={schedLimit}
-            onChange={(e) => setSchedLimit(Number(e.target.value))}
-            aria-label="每次采集数量"
-            className="rounded-full border border-[var(--mc-border)] bg-[var(--mc-bg)] px-3 py-2 text-xs sm:col-span-2"
-          >
-            <option value={10}>每次 10 个</option>
-            <option value={20}>每次 20 个</option>
-            <option value={30}>每次 30 个</option>
-            <option value={40}>每次 40 个</option>
-          </select>
+          <ThemedSelect
+            value={String(schedInterval)}
+            onChange={(v) => setSchedInterval(Number(v))}
+            ariaLabel="调度周期"
+            size="md"
+            className="sm:col-span-2"
+            options={[
+              { value: "30", label: "每 30 分钟" },
+              { value: "120", label: "每 2 小时" },
+              { value: "360", label: "每 6 小时" },
+              { value: "720", label: "每 12 小时" },
+              { value: "1440", label: "每 24 小时" },
+            ]}
+          />
+          <ThemedSelect
+            value={String(schedLimit)}
+            onChange={(v) => setSchedLimit(Number(v))}
+            ariaLabel="每次采集数量"
+            size="md"
+            className="sm:col-span-2"
+            options={[
+              { value: "10", label: "每次 10 个" },
+              { value: "20", label: "每次 20 个" },
+              { value: "30", label: "每次 30 个" },
+              { value: "40", label: "每次 40 个" },
+            ]}
+          />
           <label className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-full border border-[var(--mc-border)] bg-[var(--mc-bg)] px-3 py-2 text-[11px] text-[var(--mc-ink-muted)] sm:col-span-2">
             <input
               type="checkbox"
@@ -1086,19 +1136,20 @@ export default function AdminCrawlerPage() {
             采集规则管理（{rulesTotal}）
           </h2>
           <div className="flex flex-wrap items-center gap-2">
-            <select
+            <ThemedSelect
               value={rulesTypeFilter}
-              onChange={(e) => {
-                setRulesTypeFilter(e.target.value);
+              onChange={(v) => {
+                setRulesTypeFilter(v);
                 setRulesPage(1);
               }}
-              aria-label="规则类型"
-              className="cursor-pointer rounded-full border border-[var(--mc-border)] bg-[var(--mc-surface)] px-3 py-1 text-xs"
-            >
-              <option value="all">全部类型</option>
-              <option value="search_query">搜索词</option>
-              <option value="seed_repo">种子仓库</option>
-            </select>
+              ariaLabel="规则类型"
+              size="xs"
+              options={[
+                { value: "all", label: "全部类型" },
+                { value: "search_query", label: "搜索词" },
+                { value: "seed_repo", label: "种子仓库" },
+              ]}
+            />
             <input
               type="text"
               value={rulesQ}
@@ -1113,14 +1164,17 @@ export default function AdminCrawlerPage() {
         </div>
 
         <form onSubmit={addRule} className="mt-3 grid gap-2 sm:grid-cols-12">
-          <select
+          <ThemedSelect
             value={ruleType}
-            onChange={(e) => setRuleType(e.target.value as typeof ruleType)}
-            className="rounded-full border border-[var(--mc-border)] bg-[var(--mc-bg)] px-3 py-2 text-xs sm:col-span-2"
-          >
-            <option value="search_query">搜索关键词</option>
-            <option value="seed_repo">种子仓库</option>
-          </select>
+            onChange={(v) => setRuleType(v as typeof ruleType)}
+            ariaLabel="新增规则类型"
+            size="md"
+            className="sm:col-span-2"
+            options={[
+              { value: "search_query", label: "搜索关键词" },
+              { value: "seed_repo", label: "种子仓库" },
+            ]}
+          />
           <input
             type="text"
             value={ruleValue}

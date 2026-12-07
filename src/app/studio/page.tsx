@@ -1,39 +1,80 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CheckCircle2, ExternalLink, Film, Terminal } from "lucide-react";
 import type { TemplateRecord } from "@/types/template";
-import { apiFetch } from "@/lib/api-client";
+import { apiFetch, cachedApiFetch } from "@/lib/api-client";
 import { useAuth } from "@/contexts/AuthContext";
 import { RemixStudio } from "@/components/RemixStudio";
 import { CopyButton } from "@/components/CopyButton";
+import { ThemedSelect } from "@/components/ThemedSelect";
 import type { RemixConfig } from "@/lib/prompt-builder";
 
 export default function StudioPage() {
   const { user, setLoginModalOpen } = useAuth();
   const [templates, setTemplates] = useState<TemplateRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [selectedSlug, setSelectedSlug] = useState<string>("");
   const [toast, setToast] = useState<string | null>(null);
-
-  function showToast(msg: string) {
-    setToast(msg);
-    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 2200);
-  }
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(
+      () => setToast((cur) => (cur === msg ? null : cur)),
+      2200
+    );
+  }, []);
+
+  const loadTemplates = useCallback((signal?: AbortSignal) => {
     const params = new URLSearchParams(window.location.search);
     const t = params.get("t") ?? "";
-    apiFetch<{ items: TemplateRecord[] }>("/templates")
+    setLoading(true);
+    setLoadError(null);
+    cachedApiFetch<{ items: TemplateRecord[] }>("/templates", 60_000, {
+      signal,
+    })
       .then((res) => {
+        if (signal?.aborted) return;
         setTemplates(res.items);
         if (t && res.items.some((i) => i.slug === t)) {
           setSelectedSlug(t);
         } else if (res.items.length > 0) {
           setSelectedSlug(res.items[0].slug);
         }
+        setLoading(false);
       })
-      .catch(() => {});
+      .catch((err) => {
+        if (signal?.aborted || (err instanceof DOMException && err.name === "AbortError")) {
+          return;
+        }
+        setLoadError(err instanceof Error ? err.message : "加载模板失败");
+        setLoading(false);
+      });
   }, []);
+
+  useEffect(() => {
+    const ctrl = new AbortController();
+    loadTemplates(ctrl.signal);
+    return () => ctrl.abort();
+  }, [loadTemplates]);
+
+  const templateSelectOptions = useMemo(
+    () =>
+      templates.map((t) => ({
+        value: t.slug,
+        label: t.title,
+      })),
+    [templates]
+  );
 
   const current = useMemo(
     () => templates.find((t) => t.slug === selectedSlug) ?? templates[0] ?? null,
@@ -93,26 +134,38 @@ export default function StudioPage() {
           </div>
         </div>
 
-        <select
+        <ThemedSelect
           value={selectedSlug}
-          onChange={(e) => {
-            setSelectedSlug(e.target.value);
-            window.history.replaceState(null, "", `/studio?t=${e.target.value}`);
+          onChange={(slug) => {
+            setSelectedSlug(slug);
+            window.history.replaceState(null, "", `/studio?t=${slug}`);
           }}
-          aria-label="选择模板"
-          className="mc-card max-w-[280px] cursor-pointer rounded-full px-4 py-2 text-xs font-semibold text-[var(--mc-ink)] focus:outline-none"
-        >
-          {templates.map((t) => (
-            <option key={t.slug} value={t.slug}>
-              {t.title}
-            </option>
-          ))}
-        </select>
+          ariaLabel="选择模板"
+          size="md"
+          align="right"
+          className="max-w-[280px]"
+          options={templateSelectOptions}
+        />
       </header>
 
       {!current ? (
         <div className="mc-card mt-8 rounded-[24px] py-16 text-center text-xs text-[var(--mc-ink-muted)]">
-          加载中…
+          {loading ? (
+            "加载中…"
+          ) : loadError ? (
+            <div className="space-y-3">
+              <p className="text-rose-500">{loadError}</p>
+              <button
+                type="button"
+                onClick={() => loadTemplates()}
+                className="cursor-pointer rounded-full bg-[var(--mc-ink)] px-4 py-1.5 text-xs font-semibold text-[var(--mc-surface)]"
+              >
+                重试
+              </button>
+            </div>
+          ) : (
+            "暂无可用模板"
+          )}
         </div>
       ) : (
         <div className="mt-7 grid gap-5 lg:grid-cols-12">

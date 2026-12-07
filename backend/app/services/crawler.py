@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import html
 import json
 import math
@@ -12,6 +13,7 @@ from urllib.parse import quote
 import httpx
 
 from ..config import settings
+from .http_pool import http_pool
 from .llm_client import chat_json, is_llm_configured
 from .storage import storage_service
 
@@ -422,40 +424,64 @@ async def _capture_media(
 
     candidates.sort(key=lambda x: x[0], reverse=True)
 
+    gh_headers = _gh_headers()
     for _, url in candidates[:6]:
         try:
-            resp = await client.get(url, follow_redirects=True, timeout=20.0)
-            if resp.status_code != 200:
-                continue
-            ct = resp.headers.get("content-type", "").lower()
-            ext_kind: tuple[str, str] | None = None
-            clean_url = url.lower().split("?")[0]
-            if "video/mp4" in ct or clean_url.endswith(".mp4"):
-                ext_kind = (".mp4", "video")
-            elif "video/webm" in ct or clean_url.endswith(".webm"):
-                ext_kind = (".webm", "video")
-            elif "image/gif" in ct or clean_url.endswith(".gif"):
-                ext_kind = (".gif", "gif")
-            elif "image/webp" in ct or clean_url.endswith(".webp"):
-                ext_kind = (".webp", "image")
-            elif "image/png" in ct or clean_url.endswith(".png"):
-                ext_kind = (".png", "image")
-            elif "image/jpeg" in ct or re.search(r"\.jpe?g$", clean_url):
-                ext_kind = (".jpg", "image")
+            async with client.stream(
+                "GET", url, headers=gh_headers, follow_redirects=True, timeout=20.0
+            ) as resp:
+                if resp.status_code != 200:
+                    continue
+                ct = resp.headers.get("content-type", "").lower()
+                ext_kind: tuple[str, str] | None = None
+                clean_url = url.lower().split("?")[0]
+                if "video/mp4" in ct or clean_url.endswith(".mp4"):
+                    ext_kind = (".mp4", "video")
+                elif "video/webm" in ct or clean_url.endswith(".webm"):
+                    ext_kind = (".webm", "video")
+                elif "image/gif" in ct or clean_url.endswith(".gif"):
+                    ext_kind = (".gif", "gif")
+                elif "image/webp" in ct or clean_url.endswith(".webp"):
+                    ext_kind = (".webp", "image")
+                elif "image/png" in ct or clean_url.endswith(".png"):
+                    ext_kind = (".png", "image")
+                elif "image/jpeg" in ct or re.search(r"\.jpe?g$", clean_url):
+                    ext_kind = (".jpg", "image")
 
-            if not ext_kind:
-                continue
-            buf = resp.content
-            if len(buf) < 2048:
-                continue
-            if len(buf) > MAX_MEDIA_BYTES:
-                return {
-                    "status": "external_only",
-                    "kind": ext_kind[1],
-                    "sourceUrl": url,
-                    "renderCommand": render_command,
-                    "note": "源预览文件超过 12MB，保留远程直链播放。",
-                }
+                if not ext_kind:
+                    continue
+
+                # 优先检查 Content-Length 短路，杜绝大文件 OOM
+                cl_raw = resp.headers.get("content-length")
+                if cl_raw and cl_raw.isdigit() and int(cl_raw) > MAX_MEDIA_BYTES:
+                    return {
+                        "status": "external_only",
+                        "kind": ext_kind[1],
+                        "sourceUrl": url,
+                        "renderCommand": render_command,
+                        "note": "源预览文件超过 12MB，保留远程直链播放。",
+                    }
+
+                chunks = bytearray()
+                oversized = False
+                async for chunk in resp.aiter_bytes(chunk_size=65536):
+                    chunks.extend(chunk)
+                    if len(chunks) > MAX_MEDIA_BYTES:
+                        oversized = True
+                        break
+
+                if oversized:
+                    return {
+                        "status": "external_only",
+                        "kind": ext_kind[1],
+                        "sourceUrl": url,
+                        "renderCommand": render_command,
+                        "note": "源预览文件超过 12MB，保留远程直链播放。",
+                    }
+
+                buf = bytes(chunks)
+                if len(buf) < 2048:
+                    continue
 
             ext, kind = ext_kind
             fname = f"{slug}{ext}"
@@ -504,155 +530,176 @@ async def crawl_github_repo(
 
     owner, name = parse_repo_input(repo_input)
     full_name = f"{owner}/{name}"
+    gh_headers = _gh_headers()
+    client = http_pool.get_client()
 
-    async with httpx.AsyncClient(headers=_gh_headers(), timeout=20.0) as client:
-        _emit("fetch", f"正在拉取仓库元数据与文件树：{full_name}")
-        repo_res = await client.get(f"https://api.github.com/repos/{full_name}")
-        if repo_res.status_code != 200:
-            raise ValueError(f"GitHub API 返回 {repo_res.status_code}：{full_name}")
-        repo = repo_res.json()
-        branch = repo.get("default_branch", "main")
+    _emit("fetch", f"正在拉取仓库元数据与文件树：{full_name}")
+    repo_res = await client.get(
+        f"https://api.github.com/repos/{full_name}", headers=gh_headers, timeout=20.0
+    )
+    if repo_res.status_code != 200:
+        raise ValueError(f"GitHub API 返回 {repo_res.status_code}：{full_name}")
+    repo = repo_res.json()
+    branch = repo.get("default_branch", "main")
 
-        tree_res = await client.get(
-            f"https://api.github.com/repos/{full_name}/git/trees/{quote(branch)}?recursive=1"
+    tree_res = await client.get(
+        f"https://api.github.com/repos/{full_name}/git/trees/{quote(branch)}?recursive=1",
+        headers=gh_headers,
+        timeout=20.0,
+    )
+    tree_items = tree_res.json().get("tree", []) if tree_res.status_code == 200 else []
+    tree_paths = [e["path"] for e in tree_items if e.get("type") == "blob"]
+    path_set = set(tree_paths)
+    path_set_lower = {p.lower() for p in tree_paths}
+
+    # 仅当仓库内未直接发现视频/封面文件时才查 releases，节省 GitHub 核心 API 限额
+    has_local_media = any(
+        re.search(r"\.(mp4|webm|gif)$", p, re.I) for p in tree_paths
+    )
+    releases: list[dict[str, Any]] = []
+    if not has_local_media:
+        rel_res = await client.get(
+            f"https://api.github.com/repos/{full_name}/releases",
+            headers=gh_headers,
+            params={"per_page": 2},
+            timeout=20.0,
         )
-        tree_items = tree_res.json().get("tree", []) if tree_res.status_code == 200 else []
-        tree_paths = [e["path"] for e in tree_items if e.get("type") == "blob"]
-        path_set_lower = {p.lower() for p in tree_paths}
+        if rel_res.status_code == 200 and isinstance(rel_res.json(), list):
+            releases = rel_res.json()
 
-        # 仅当仓库内未直接发现视频/封面文件时才查 releases，节省 GitHub 核心 API 限额
-        has_local_media = any(
-            re.search(r"\.(mp4|webm|gif)$", p, re.I) for p in tree_paths
-        )
-        releases: list[dict[str, Any]] = []
-        if not has_local_media:
-            rel_res = await client.get(
-                f"https://api.github.com/repos/{full_name}/releases",
-                params={"per_page": 2},
+    wanted = [
+        "README.md",
+        "readme.md",
+        "BRIEF.md",
+        "hyperframes.json",
+        "package.json",
+        "index.html",
+        "src/Root.tsx",
+        "src/Video.tsx",
+        "remotion/Root.tsx",
+        "src/remotion/Root.tsx",
+    ]
+    # 补充最多 1 个子目录中的 index.html 或 Root.tsx
+    for p in tree_paths:
+        if p not in wanted and re.search(r"(^|/)(Root|Video)\.(tsx|jsx)$", p):
+            wanted.append(p)
+            break
+
+    present_wanted = [fp for fp in wanted if fp in path_set]
+
+    async def _fetch_raw_file(fp: str) -> tuple[str, str | None]:
+        try:
+            r = await client.get(
+                f"https://raw.githubusercontent.com/{full_name}/{quote(branch)}/{fp}",
+                headers=gh_headers,
+                timeout=15.0,
             )
-            if rel_res.status_code == 200 and isinstance(rel_res.json(), list):
-                releases = rel_res.json()
+            if r.status_code == 200:
+                return fp, r.text
+        except Exception:
+            pass
+        return fp, None
 
-        wanted = [
-            "README.md",
-            "readme.md",
-            "BRIEF.md",
-            "hyperframes.json",
-            "package.json",
-            "index.html",
-            "src/Root.tsx",
-            "src/Video.tsx",
-            "remotion/Root.tsx",
-            "src/remotion/Root.tsx",
-        ]
-        # 补充最多 1 个子目录中的 index.html 或 Root.tsx
-        for p in tree_paths:
-            if p not in wanted and re.search(r"(^|/)(Root|Video)\.(tsx|jsx)$", p):
-                wanted.append(p)
-                break
+    files: dict[str, str] = {}
+    if present_wanted:
+        fetched = await asyncio.gather(*(_fetch_raw_file(fp) for fp in present_wanted))
+        for fp, text_val in fetched:
+            if text_val is not None:
+                files[fp] = text_val
 
-        files: dict[str, str] = {}
-        for fp in wanted:
-            if fp in tree_paths:
-                r = await client.get(
-                    f"https://raw.githubusercontent.com/{full_name}/{quote(branch)}/{fp}"
-                )
-                if r.status_code == 200:
-                    files[fp] = r.text
+    readme = files.get("README.md") or files.get("readme.md") or ""
+    framework = _detect_framework(path_set_lower, files.get("package.json", ""), readme)
 
-        readme = files.get("README.md") or files.get("readme.md") or ""
-        framework = _detect_framework(path_set_lower, files.get("package.json", ""), readme)
+    if require_qualified and not is_qualified_motion_repo(
+        repo["full_name"], framework, repo.get("language")
+    ):
+        _emit("filter", f"命中质量过滤规则，跳过非动效模板/引擎本体：{repo['full_name']} ({framework})", "WARN")
+        return None
 
-        if require_qualified and not is_qualified_motion_repo(
-            repo["full_name"], framework, repo.get("language")
-        ):
-            _emit("filter", f"命中质量过滤规则，跳过非动效模板/引擎本体：{repo['full_name']} ({framework})", "WARN")
-            return None
+    _emit("extract", f"已识别框架 {framework}，开始解析结构化参数与轨道")
+    if framework == "hyperframes":
+        ext_data = _extract_hyperframes(files, tree_paths)
+    elif framework == "remotion":
+        ext_data = _extract_remotion(files, tree_paths)
+    else:
+        tech = [framework]
+        if repo.get("language") and repo["language"] not in tech:
+            tech.append(repo["language"])
+        ext_data = {
+            "width": None,
+            "height": None,
+            "durationSec": None,
+            "fps": None,
+            "creativeIntent": None,
+            "variables": [],
+            "compositions": [],
+            "techStack": tech,
+            "hasCaptions": False,
+            "hasAudio": False,
+            "audioFiles": [],
+            "customFonts": [],
+            "devCommand": "npm run dev",
+            "renderCommand": None,
+        }
 
-        _emit("extract", f"已识别框架 {framework}，开始解析结构化参数与轨道")
-        if framework == "hyperframes":
-            ext_data = _extract_hyperframes(files, tree_paths)
-        elif framework == "remotion":
-            ext_data = _extract_remotion(files, tree_paths)
-        else:
-            tech = [framework]
-            if repo.get("language") and repo["language"] not in tech:
-                tech.append(repo["language"])
-            ext_data = {
-                "width": None,
-                "height": None,
-                "durationSec": None,
-                "fps": None,
-                "creativeIntent": None,
-                "variables": [],
-                "compositions": [],
-                "techStack": tech,
-                "hasCaptions": False,
-                "hasAudio": False,
-                "audioFiles": [],
-                "customFonts": [],
-                "devCommand": "npm run dev",
-                "renderCommand": None,
-            }
+    slug = to_slug(full_name)
+    categories, style_tags = _infer_categories(
+        full_name, repo.get("description") or "", readme, framework
+    )
+    _emit("media", f"正在检测并缓存效果视频/封面：{repo['full_name']}")
+    media = await _capture_media(
+        client,
+        slug,
+        full_name,
+        branch,
+        readme,
+        releases,
+        tree_paths,
+        ext_data.get("renderCommand"),
+    )
 
-        slug = to_slug(full_name)
-        categories, style_tags = _infer_categories(
-            full_name, repo.get("description") or "", readme, framework
+    h1 = re.search(r"^#\s+(.+)$", readme, re.M)
+    raw_title = h1.group(1).strip() if h1 else repo["name"]
+    raw_title = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", raw_title)
+    raw_title = re.sub(r"<[^>]+>", "", raw_title).strip()
+    if not raw_title or re.match(r"^remotion video$", raw_title, re.I) or len(raw_title) < 3:
+        raw_title = repo["name"].replace("-", " ").replace("_", " ").title()
+
+    summary = (
+        ext_data.get("creativeIntent")
+        or repo.get("description")
+        or f"基于 {framework} 构建的开源代码化动效模板。"
+    )
+    summarized_by = "rule"
+    final_title = raw_title[:160]
+    final_summary = summary[:220]
+    final_categories = categories
+    final_style_tags = style_tags
+
+    if is_llm_configured():
+        ai_summary = await _summarize_crawled_repo_with_ai(
+            repo_full_name=repo["full_name"],
+            description=repo.get("description") or "",
+            framework=framework,
+            tech_stack=ext_data.get("techStack", []),
+            creative_intent=ext_data.get("creativeIntent") or "",
+            readme_excerpt=readme[:1200],
         )
-        _emit("media", f"正在检测并缓存效果视频/封面：{repo['full_name']}")
-        media = await _capture_media(
-            client,
-            slug,
-            full_name,
-            branch,
-            readme,
-            releases,
-            tree_paths,
-            ext_data.get("renderCommand"),
-        )
+        if ai_summary:
+            final_title = ai_summary.get("title") or final_title
+            final_summary = ai_summary.get("summary") or final_summary
+            if ai_summary.get("categories"):
+                final_categories = ai_summary["categories"]
+            if ai_summary.get("styleTags"):
+                final_style_tags = ai_summary["styleTags"]
+            summarized_by = "llm"
 
-        h1 = re.search(r"^#\s+(.+)$", readme, re.M)
-        raw_title = h1.group(1).strip() if h1 else repo["name"]
-        raw_title = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", raw_title)
-        raw_title = re.sub(r"<[^>]+>", "", raw_title).strip()
-        if not raw_title or re.match(r"^remotion video$", raw_title, re.I) or len(raw_title) < 3:
-            raw_title = repo["name"].replace("-", " ").replace("_", " ").title()
+    lic = (repo.get("license") or {}).get("spdx_id")
+    if lic == "NOASSERTION":
+        lic = None
 
-        summary = (
-            ext_data.get("creativeIntent")
-            or repo.get("description")
-            or f"基于 {framework} 构建的开源代码化动效模板。"
-        )
-        summarized_by = "rule"
-        final_title = raw_title[:160]
-        final_summary = summary[:220]
-        final_categories = categories
-        final_style_tags = style_tags
-
-        if is_llm_configured():
-            ai_summary = await _summarize_crawled_repo_with_ai(
-                repo_full_name=repo["full_name"],
-                description=repo.get("description") or "",
-                framework=framework,
-                tech_stack=ext_data.get("techStack", []),
-                creative_intent=ext_data.get("creativeIntent") or "",
-                readme_excerpt=readme[:1200],
-            )
-            if ai_summary:
-                final_title = ai_summary.get("title") or final_title
-                final_summary = ai_summary.get("summary") or final_summary
-                if ai_summary.get("categories"):
-                    final_categories = ai_summary["categories"]
-                if ai_summary.get("styleTags"):
-                    final_style_tags = ai_summary["styleTags"]
-                summarized_by = "llm"
-
-        lic = (repo.get("license") or {}).get("spdx_id")
-        if lic == "NOASSERTION":
-            lic = None
-
-        now_iso = datetime.now(timezone.utc).isoformat()
-        return {
+    now_iso = datetime.now(timezone.utc).isoformat()
+    return {
             "slug": slug,
             "repoFullName": repo["full_name"],
             "repoUrl": repo["html_url"],
@@ -765,9 +812,12 @@ async def _summarize_crawled_repo_with_ai(
 async def search_github_repos(
     query: str, per_page: int = 10, sort: str = "stars", page: int = 1
 ) -> list[str]:
-    async with httpx.AsyncClient(headers=_gh_headers(), timeout=20.0) as client:
+    client = http_pool.get_client()
+    gh_headers = _gh_headers()
+    for attempt in range(2):
         res = await client.get(
             "https://api.github.com/search/repositories",
+            headers=gh_headers,
             params={
                 "q": query,
                 "sort": sort,
@@ -775,7 +825,14 @@ async def search_github_repos(
                 "per_page": per_page,
                 "page": page,
             },
+            timeout=20.0,
         )
+        if res.status_code in (403, 429) and attempt == 0:
+            retry_after = res.headers.get("retry-after")
+            wait_sec = float(retry_after) if (retry_after and retry_after.isdigit()) else 2.0
+            await asyncio.sleep(min(wait_sec, 5.0))
+            continue
         if res.status_code != 200:
             return []
         return [item["full_name"] for item in res.json().get("items", [])]
+    return []

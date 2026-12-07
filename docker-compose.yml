@@ -8,6 +8,10 @@ services:
       - "8000:8000"
     environment:
       DATABASE_URL: sqlite:////app/backend/data/motioncopy.db
+      APP_TIMEZONE: ${APP_TIMEZONE:-Asia/Shanghai}
+      REDIS_ENABLED: ${REDIS_ENABLED:-true}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      REDIS_KEY_PREFIX: ${REDIS_KEY_PREFIX:-mc}
       JWT_SECRET: ${JWT_SECRET:-}
       JWT_EXPIRE_HOURS: ${JWT_EXPIRE_HOURS:-168}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
@@ -36,6 +40,21 @@ services:
       - backend_data:/app/backend/data
       - uploads_data:/app/public/uploads
       - media_data:/app/public/media
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3)",
+        ]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
 
   frontend:
     build:
@@ -43,7 +62,8 @@ services:
       dockerfile: Dockerfile.frontend
     restart: unless-stopped
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
     ports:
       - "3000:3000"
     environment:
@@ -52,6 +72,20 @@ services:
       LLM_API_BASE_URL: ${LLM_API_BASE_URL:-https://api.openai.com/v1}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-gpt-4o-mini}
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
 
   # 可选自建 MinIO 对象存储（仅在执行 `docker compose --profile minio up` 时启动）
   # 启动前请在宿主 .env 中配置 MINIO_ROOT_USER、MINIO_ROOT_PASSWORD 以及 STORAGE_BACKEND=s3 / S3_* 变量
@@ -74,3 +108,4 @@ volumes:
   uploads_data:
   media_data:
   minio_data:
+  redis_data:

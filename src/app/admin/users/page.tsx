@@ -4,8 +4,10 @@ import { useCallback, useEffect, useState } from "react";
 import { CheckCircle2, Coins, Crown, Search, ShieldAlert, X } from "lucide-react";
 import type { MembershipTier, UserPublic, UserRole } from "@/types/template";
 import { apiFetch } from "@/lib/api-client";
+import { formatMembershipExpiry } from "@/lib/membership";
 import { useAuth } from "@/contexts/AuthContext";
 import { AdminPagination } from "@/components/AdminPagination";
+import { ThemedSelect } from "@/components/ThemedSelect";
 
 interface PaginatedUsersResponse {
   total: number;
@@ -87,7 +89,12 @@ export default function AdminUsersPage() {
 
   async function updateUser(
     targetId: number,
-    patch: { role?: UserRole; is_active?: boolean; membership_tier?: MembershipTier },
+    patch: {
+      role?: UserRole;
+      is_active?: boolean;
+      membership_tier?: MembershipTier;
+      membership_duration_days?: number;
+    },
     msg: string
   ) {
     try {
@@ -150,34 +157,37 @@ export default function AdminUsersPage() {
       {/* 筛选与检索栏 */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2">
-          <select
+          <ThemedSelect
             value={roleFilter}
-            onChange={(e) => {
-              setRoleFilter(e.target.value);
+            onChange={(v) => {
+              setRoleFilter(v);
               setPage(1);
             }}
-            aria-label="角色筛选"
-            className="mc-card cursor-pointer rounded-full px-3.5 py-1.5 text-xs font-medium text-[var(--mc-ink)] focus:outline-none"
-          >
-            <option value="all">全部角色</option>
-            <option value="admin">admin</option>
-            <option value="editor">editor</option>
-            <option value="user">user</option>
-          </select>
+            ariaLabel="角色筛选"
+            size="sm"
+            options={[
+              { value: "all", label: "全部角色" },
+              { value: "admin", label: "admin" },
+              { value: "editor", label: "editor" },
+              { value: "user", label: "user" },
+            ]}
+          />
 
-          <select
+          <ThemedSelect
             value={tierFilter}
-            onChange={(e) => {
-              setTierFilter(e.target.value);
+            onChange={(v) => {
+              setTierFilter(v);
               setPage(1);
             }}
-            aria-label="会员筛选"
-            className="mc-card cursor-pointer rounded-full px-3.5 py-1.5 text-xs font-medium text-[var(--mc-ink)] focus:outline-none"
-          >
-            <option value="all">全部等级</option>
-            <option value="svip">SVIP</option>
-            <option value="free">Free</option>
-          </select>
+            ariaLabel="会员筛选"
+            size="sm"
+            options={[
+              { value: "all", label: "全部等级" },
+              { value: "svip", label: "SVIP" },
+              { value: "pro", label: "Pro" },
+              { value: "free", label: "Free" },
+            ]}
+          />
         </div>
 
         <div className="relative w-full sm:w-72">
@@ -225,43 +235,73 @@ export default function AdminUsersPage() {
                     </div>
                   </td>
                   <td className="px-4 py-3.5">
-                    <select
+                    <ThemedSelect
                       value={u.role}
-                      onChange={(e) =>
+                      onChange={(val) =>
                         void updateUser(
                           u.id,
-                          { role: e.target.value as UserRole },
-                          `已将 ${u.username} 角色更新为 ${e.target.value}`
+                          { role: val as UserRole },
+                          `已将 ${u.username} 角色更新为 ${val}`
                         )
                       }
-                      aria-label={`修改 ${u.username} 的角色`}
-                      className="cursor-pointer rounded-full border border-[var(--mc-border)] bg-[var(--mc-bg)] px-3 py-1 font-mono text-xs font-semibold"
-                    >
-                      <option value="admin">admin</option>
-                      <option value="editor">editor</option>
-                      <option value="user">user</option>
-                    </select>
+                      ariaLabel={`修改 ${u.username} 的角色`}
+                      size="xs"
+                      className="font-mono"
+                      options={[
+                        { value: "admin", label: "admin" },
+                        { value: "editor", label: "editor" },
+                        { value: "user", label: "user" },
+                      ]}
+                    />
                   </td>
                   <td className="px-4 py-3.5">
-                    <select
-                      value={u.membership_tier}
-                      onChange={(e) =>
-                        void updateUser(
-                          u.id,
-                          { membership_tier: e.target.value as MembershipTier },
-                          `已将 ${u.username} 会员等级调整为 ${e.target.value.toUpperCase()}`
-                        )
-                      }
-                      aria-label={`修改 ${u.username} 的会员等级`}
-                      className={`cursor-pointer rounded-full border px-3 py-1 font-mono text-xs font-bold ${
-                        u.membership_tier === "svip"
-                          ? "border-amber-400/50 bg-amber-500/15 text-amber-600"
-                          : "border-[var(--mc-border)] bg-[var(--mc-bg)] text-[var(--mc-ink-muted)]"
-                      }`}
-                    >
-                      <option value="free">FREE 免费</option>
-                      <option value="svip">SVIP 会员</option>
-                    </select>
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-1.5">
+                        <ThemedSelect
+                          value={u.membership_tier}
+                          onChange={(val) =>
+                            void updateUser(
+                              u.id,
+                              { membership_tier: val as MembershipTier },
+                              `已将 ${u.username} 会员等级调整为 ${val.toUpperCase()}`
+                            )
+                          }
+                          ariaLabel={`修改 ${u.username} 的会员等级`}
+                          size="xs"
+                          className="font-mono"
+                          options={[
+                            { value: "free", label: "FREE 免费" },
+                            { value: "pro", label: "PRO 专业", badge: "PRO" },
+                            { value: "svip", label: "SVIP 旗舰", badge: "SVIP" },
+                          ]}
+                        />
+                        {u.membership_tier !== "free" && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void updateUser(
+                                u.id,
+                                {
+                                  membership_tier: u.membership_tier,
+                                  membership_duration_days: 30,
+                                },
+                                `已为 ${u.username} 续期 ${u.membership_tier.toUpperCase()} +30 天`
+                              )
+                            }
+                            title="在当前等级基础上续期 30 天"
+                            className="cursor-pointer rounded-full border border-[var(--mc-border)] px-2 py-0.5 font-mono text-[10px] text-[var(--mc-ink-muted)] hover:border-[var(--mc-ink)] hover:text-[var(--mc-ink)]"
+                          >
+                            +30天
+                          </button>
+                        )}
+                      </div>
+                      <div className="font-mono text-[10px] text-[var(--mc-ink-muted)]">
+                        {formatMembershipExpiry(
+                          u.membership_tier,
+                          u.membership_expires_at
+                        )}
+                      </div>
+                    </div>
                   </td>
                   <td className="px-4 py-3.5">
                     <span className="inline-flex items-center gap-1 font-mono text-xs font-bold">

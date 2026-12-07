@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import {
   CheckCircle2,
   Crown,
@@ -20,10 +21,15 @@ import type {
   SpeedTier,
   WorkModerationStatus,
 } from "@/types/template";
-import { apiFetch } from "@/lib/api-client";
+import { apiFetch, isAbortError } from "@/lib/api-client";
 import { useAuth } from "@/contexts/AuthContext";
 import { AdminPagination } from "@/components/AdminPagination";
-import { MotionCanvasPlayer } from "@/components/MotionCanvasPlayer";
+import { ThemedSelect } from "@/components/ThemedSelect";
+
+const MotionCanvasPlayer = dynamic(
+  () => import("@/components/MotionCanvasPlayer").then((m) => m.MotionCanvasPlayer),
+  { ssr: false }
+);
 
 interface AdminWorksResponse {
   counts: {
@@ -95,10 +101,21 @@ export default function AdminWorksPage() {
     useState<WorkModerationStatus>("normal");
   const [editNote, setEditNote] = useState("");
   const [saving, setSaving] = useState(false);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast((c) => (c === msg ? null : c)), 2200);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(
+      () => setToast((c) => (c === msg ? null : c)),
+      2200
+    );
   }, []);
 
   useEffect(() => {
@@ -109,35 +126,43 @@ export default function AdminWorksPage() {
     return () => clearTimeout(timer);
   }, [q]);
 
-  const loadWorks = useCallback(async () => {
-    if (!hasPermission("works:manage")) return;
-    try {
-      const params = new URLSearchParams({
-        page: String(page),
-        page_size: String(pageSize),
-        template_id: templateFilter,
-        speed_tier: tierFilter,
-      });
-      if (quickFilter === "featured" || quickFilter === "hidden") {
-        params.set("moderation_status", quickFilter);
-      } else if (quickFilter !== "all") {
-        params.set("status", quickFilter);
-      }
-      if (debouncedQ.trim()) params.set("q", debouncedQ.trim());
+  const loadWorks = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!hasPermission("works:manage")) return;
+      try {
+        const params = new URLSearchParams({
+          page: String(page),
+          page_size: String(pageSize),
+          template_id: templateFilter,
+          speed_tier: tierFilter,
+          include_spec: "false",
+        });
+        if (quickFilter === "featured" || quickFilter === "hidden") {
+          params.set("moderation_status", quickFilter);
+        } else if (quickFilter !== "all") {
+          params.set("status", quickFilter);
+        }
+        if (debouncedQ.trim()) params.set("q", debouncedQ.trim());
 
-      const res = await apiFetch<AdminWorksResponse>(
-        `/admin/works?${params.toString()}`
-      );
-      setData(res);
-      if (res.page !== page) setPage(res.page);
-      setError(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "加载作品失败");
-    }
-  }, [hasPermission, page, pageSize, templateFilter, tierFilter, quickFilter, debouncedQ]);
+        const res = await apiFetch<AdminWorksResponse>(
+          `/admin/works?${params.toString()}`,
+          { signal }
+        );
+        setData(res);
+        if (res.page !== page) setPage(res.page);
+        setError(null);
+      } catch (err) {
+        if (isAbortError(err)) return;
+        setError(err instanceof Error ? err.message : "加载作品失败");
+      }
+    },
+    [hasPermission, page, pageSize, templateFilter, tierFilter, quickFilter, debouncedQ]
+  );
 
   useEffect(() => {
-    void loadWorks();
+    const ctrl = new AbortController();
+    void loadWorks(ctrl.signal);
+    return () => ctrl.abort();
   }, [loadWorks]);
 
   if (!hasPermission("works:manage")) {
@@ -214,6 +239,13 @@ export default function AdminWorksPage() {
     setPreviewWork(work);
     setEditModStatus(work.moderation_status);
     setEditNote(work.admin_note ?? "");
+    if (!work.scene_spec && work.status === "completed") {
+      apiFetch<AdminWorkRecord>(`/admin/works/${work.id}`)
+        .then((full) => {
+          setPreviewWork((cur) => (cur?.id === full.id ? full : cur));
+        })
+        .catch(() => {});
+    }
   }
 
   async function handleSavePreviewMod(e: React.FormEvent) {
@@ -280,39 +312,41 @@ export default function AdminWorksPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <select
+          <ThemedSelect
             value={templateFilter}
-            onChange={(e) => {
-              setTemplateFilter(e.target.value);
+            onChange={(v) => {
+              setTemplateFilter(v);
               setPage(1);
             }}
-            aria-label="模板筛选"
-            className="mc-card cursor-pointer rounded-full px-3 py-1.5 text-xs font-medium text-[var(--mc-ink)] focus:outline-none"
-          >
-            <option value="all">全部模板</option>
-            <option value="popup-quote">纸艺金句卡</option>
-            <option value="data-pulse">数据增长卡</option>
-            <option value="tiktok-kinetic">竖屏字幕</option>
-            <option value="split-comparison">双栏对比卡</option>
-            <option value="story-timeline">演进时间轴</option>
-            <option value="audiogram-wave">播客声波卡</option>
-            <option value="pixel-dialogue">像素对话框</option>
-          </select>
+            ariaLabel="模板筛选"
+            size="sm"
+            options={[
+              { value: "all", label: "全部模板" },
+              { value: "popup-quote", label: "纸艺金句卡" },
+              { value: "data-pulse", label: "数据增长卡" },
+              { value: "tiktok-kinetic", label: "竖屏字幕" },
+              { value: "split-comparison", label: "双栏对比卡" },
+              { value: "story-timeline", label: "演进时间轴" },
+              { value: "audiogram-wave", label: "播客声波卡" },
+              { value: "pixel-dialogue", label: "像素对话框" },
+            ]}
+          />
 
-          <select
+          <ThemedSelect
             value={tierFilter}
-            onChange={(e) => {
-              setTierFilter(e.target.value);
+            onChange={(v) => {
+              setTierFilter(v);
               setPage(1);
             }}
-            aria-label="通道筛选"
-            className="mc-card cursor-pointer rounded-full px-3 py-1.5 text-xs font-medium text-[var(--mc-ink)] focus:outline-none"
-          >
-            <option value="all">全部通道</option>
-            <option value="fast">快速</option>
-            <option value="svip">SVIP</option>
-            <option value="turbo">极速</option>
-          </select>
+            ariaLabel="通道筛选"
+            size="sm"
+            options={[
+              { value: "all", label: "全部通道" },
+              { value: "fast", label: "快速" },
+              { value: "svip", label: "SVIP" },
+              { value: "turbo", label: "极速" },
+            ]}
+          />
 
           <div className="relative w-full sm:w-56">
             <Search className="pointer-events-none absolute left-3.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--mc-ink-muted)]" />
@@ -377,6 +411,11 @@ export default function AdminWorksPage() {
                         <span>{work.author_username}</span>
                         {work.author_tier === "svip" && (
                           <Crown className="h-3 w-3 text-amber-500" />
+                        )}
+                        {work.author_tier === "pro" && (
+                          <span className="rounded bg-indigo-600 px-1 py-0.2 font-mono text-[9px] font-bold text-white">
+                            PRO
+                          </span>
                         )}
                       </div>
                       <div className="mt-0.5 font-mono text-[10px] text-[var(--mc-ink-muted)]">

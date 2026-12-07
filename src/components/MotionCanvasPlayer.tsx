@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronDown,
   Download,
@@ -16,14 +16,7 @@ import {
   X,
 } from "lucide-react";
 import type { WorkbenchScene, WorkbenchSceneSpec } from "@/types/template";
-import {
-  buildSrtFromSpec,
-  encodeGif89a,
-  pickSupportedVideoMime,
-  quantizeRgbaToPalette,
-  triggerBlobDownload,
-  type ExportFormat,
-} from "@/lib/export-encoders";
+import type { ExportFormat } from "@/lib/export-encoders";
 import {
   drawMotionFrame,
   locateMotionSceneIndex,
@@ -49,15 +42,41 @@ interface MotionCanvasPlayerProps {
   onActiveSceneChange?: (idx: number) => void;
 }
 
+/** 计算与预览视口匹配的物理画布尺寸，避免在 400px 预览框中超采样绘制 1080p */
+function computePreviewResolution(
+  spec: WorkbenchSceneSpec,
+  dpr: number
+): { width: number; height: number } {
+  const safeDpr = Math.max(1, Math.min(2, dpr || 1));
+  const maxCssH =
+    spec.aspectRatio === "9:16"
+      ? 460
+      : spec.aspectRatio === "1:1"
+        ? 420
+        : 380;
+  const targetH = Math.min(spec.height, Math.round(maxCssH * safeDpr));
+  const ratio = spec.width / Math.max(1, spec.height);
+  const targetW = Math.min(spec.width, Math.max(16, Math.round(targetH * ratio)));
+  return {
+    width: Math.max(16, targetW & ~1),
+    height: Math.max(16, targetH & ~1),
+  };
+}
+
 export function MotionCanvasPlayer({
   spec,
   seekTarget,
   onActiveSceneChange,
 }: MotionCanvasPlayerProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const sliderRef = useRef<HTMLInputElement>(null);
+  const clockRef = useRef<HTMLSpanElement>(null);
   const refImgRef = useRef<HTMLImageElement | null>(null);
 
-  // 高频时间轴由 ref 驱动，避免 60fps 反复触发 React 重渲染
+  // 高频时间轴与最新 spec 全部由 ref 驱动，播放期 0 次 React 重渲染
+  const specRef = useRef<WorkbenchSceneSpec>(spec);
+  specRef.current = spec;
   const timeRef = useRef<number>(0);
   const lastSceneIdxRef = useRef<number>(-1);
   const scenesRef = useRef<WorkbenchScene[]>(spec.scenes);
@@ -66,7 +85,8 @@ export function MotionCanvasPlayer({
   onSceneChangeRef.current = onActiveSceneChange;
 
   const [playing, setPlaying] = useState(true);
-  const [uiTime, setUiTime] = useState(0);
+  const [inView, setInView] = useState(true);
+  const [docVisible, setDocVisible] = useState(true);
   const [refImgVersion, setRefImgVersion] = useState(0);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [exportingFormat, setExportingFormat] = useState<ExportFormat | null>(
@@ -78,7 +98,45 @@ export function MotionCanvasPlayer({
     text: string;
   } | null>(null);
   const cancelExportRef = useRef(false);
+  const statusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const exportMenuRef = useRef<HTMLDivElement>(null);
+
+  const totalDur = Math.max(1, spec.totalDurationSec || 6);
+  const previewSize = useMemo(
+    () =>
+      computePreviewResolution(
+        spec,
+        typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1.5
+      ),
+    [spec.width, spec.height, spec.aspectRatio]
+  );
+
+  // 卸载清理导出状态定时器
+  useEffect(() => {
+    return () => {
+      if (statusTimerRef.current) clearTimeout(statusTimerRef.current);
+    };
+  }, []);
+
+  // 监听页面可见性与视口交叉状态：后台或滚出视口时自动停 rAF
+  useEffect(() => {
+    const onVisibility = () => setDocVisible(!document.hidden);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, []);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]) setInView(entries[0].isIntersecting);
+      },
+      { rootMargin: "120px" }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     if (!exportMenuOpen) return;
@@ -94,7 +152,25 @@ export function MotionCanvasPlayer({
     return () => document.removeEventListener("mousedown", onDocClick);
   }, [exportMenuOpen]);
 
-  const totalDur = Math.max(1, spec.totalDurationSec || 6);
+  // 直接更新进度条与时钟 DOM，避免播放期间触发 React 重渲染
+  const syncTimelineDom = useCallback((t: number, dur: number) => {
+    if (sliderRef.current) {
+      sliderRef.current.value = String(t);
+    }
+    if (clockRef.current) {
+      clockRef.current.textContent = `${t.toFixed(1)}s / ${dur.toFixed(1)}s`;
+    }
+  }, []);
+
+  const drawFrame = useCallback((t: number) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    drawMotionFrame(canvas, specRef.current, t, {
+      refImg: refImgRef.current,
+      showProgressBar: true,
+      showWatermark: true,
+    });
+  }, []);
 
   // 加载参考图片并在完成后主动触发重绘
   useEffect(() => {
@@ -122,26 +198,6 @@ export function MotionCanvasPlayer({
     };
   }, [spec.referenceImageUrl]);
 
-  const locateSceneIndex = useCallback(
-    (t: number): number => locateMotionSceneIndex(spec.scenes, t),
-    [spec.scenes]
-  );
-
-  const drawFrame = useCallback(
-    (t: number) => {
-      const canvas = canvasRef.current;
-      if (!canvas) return;
-      drawMotionFrame(canvas, spec, t, {
-        refImg: refImgRef.current,
-        showProgressBar: true,
-        showWatermark: true,
-      });
-    },
-    // refImgVersion 用于参考图异步加载完成后触发重绘
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [spec, refImgVersion]
-  );
-
   // 外部显式点击某幕时跳转并暂停定格
   useEffect(() => {
     if (!seekTarget) return;
@@ -151,33 +207,41 @@ export function MotionCanvasPlayer({
       timeRef.current = nextT;
       lastSceneIdxRef.current = seekTarget.sceneIdx;
       setPlaying(false);
-      setUiTime(nextT);
+      syncTimelineDom(nextT, Math.max(1, specRef.current.totalDurationSec || 6));
       drawFrame(nextT);
     }
-  }, [seekTarget, drawFrame]);
+  }, [seekTarget, drawFrame, syncTimelineDom]);
 
-  // 当 spec 内容修改或参考图加载完成时，立即在当前时间原地重绘（不触发跳帧）
+  // spec 或参考图更新时，合并到下一帧原地重绘（不拆建播放 rAF 循环）
   useEffect(() => {
-    drawFrame(timeRef.current);
-  }, [drawFrame]);
+    const raf = requestAnimationFrame(() => {
+      const clampedT = Math.min(timeRef.current, totalDur);
+      timeRef.current = clampedT;
+      syncTimelineDom(clampedT, totalDur);
+      drawFrame(clampedT);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [spec, refImgVersion, previewSize, totalDur, drawFrame, syncTimelineDom]);
 
-  // 60fps 零 React 重渲染直绘播放循环（滑块与秒数每 80ms 节流同步一次）
+  // 60fps 零 React 重渲染播放循环（仅在播放中 + 视口内 + 前台标签页运行）
   useEffect(() => {
-    if (!playing) return;
+    if (!playing || !inView || !docVisible || exportingFormat) return;
     let rafId = 0;
     let lastTs = performance.now();
-    let lastUiSync = lastTs;
+    let lastUiSync = 0;
 
     const tick = (now: number) => {
+      const curSpec = specRef.current;
+      const curDur = Math.max(1, curSpec.totalDurationSec || 6);
       const dt = Math.min(0.05, Math.max(0, (now - lastTs) / 1000));
       lastTs = now;
       let next = timeRef.current + dt;
-      if (next >= totalDur) next = 0;
+      if (next >= curDur) next = 0;
       timeRef.current = next;
 
       drawFrame(next);
 
-      const idx = locateSceneIndex(next);
+      const idx = locateMotionSceneIndex(curSpec.scenes, next);
       if (idx !== lastSceneIdxRef.current) {
         lastSceneIdxRef.current = idx;
         onSceneChangeRef.current?.(idx);
@@ -185,7 +249,7 @@ export function MotionCanvasPlayer({
 
       if (now - lastUiSync >= 80) {
         lastUiSync = now;
-        setUiTime(next);
+        syncTimelineDom(next, curDur);
       }
 
       rafId = requestAnimationFrame(tick);
@@ -193,111 +257,209 @@ export function MotionCanvasPlayer({
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [playing, totalDur, drawFrame, locateSceneIndex]);
+  }, [playing, inView, docVisible, exportingFormat, drawFrame, syncTimelineDom]);
 
   const showExportStatus = useCallback((kind: "ok" | "error", text: string) => {
     setExportStatus({ kind, text });
-    setTimeout(() => {
+    if (statusTimerRef.current) clearTimeout(statusTimerRef.current);
+    statusTimerRef.current = setTimeout(() => {
       setExportStatus((cur) => (cur?.text === text ? null : cur));
-    }, 3200);
+    }, 3400);
   }, []);
 
-  // 多格式统一导出：MP4 / WebM / GIF / PNG / SRT / JSON
+  // 使用 Web Worker 流式编码 GIF（不可用时无缝降级为主线程流式分块编码）
+  async function encodeGifWithWorkerOrFallback(
+    off: HTMLCanvasElement,
+    octx: CanvasRenderingContext2D,
+    gw: number,
+    gh: number,
+    fps: number,
+    curSpec: WorkbenchSceneSpec,
+    curDur: number
+  ): Promise<Blob | null> {
+    const totalFrames = Math.max(2, Math.ceil(curDur * fps));
+    const delayCs = Math.round(100 / fps);
+
+    // 优先 Web Worker 零拷贝移交帧像素，彻底释放主线程
+    if (typeof Worker !== "undefined") {
+      let worker: Worker | null = null;
+      try {
+        worker = new Worker(
+          new URL("../lib/gif-encoder.worker.ts", import.meta.url),
+          { type: "module" }
+        );
+        const w = worker;
+        const sendAndWait = <T,>(
+          payload: unknown,
+          expectType: string,
+          transfer?: Transferable[]
+        ) =>
+          new Promise<T>((resolve, reject) => {
+            const onMsg = (ev: MessageEvent) => {
+              if (ev.data?.type === "error") {
+                cleanup();
+                reject(new Error(ev.data.message || "GIF Worker error"));
+              } else if (ev.data?.type === expectType) {
+                cleanup();
+                resolve(ev.data as T);
+              }
+            };
+            const onErr = (err: ErrorEvent) => {
+              cleanup();
+              reject(err.error || new Error(err.message));
+            };
+            const cleanup = () => {
+              w.removeEventListener("message", onMsg);
+              w.removeEventListener("error", onErr);
+            };
+            w.addEventListener("message", onMsg);
+            w.addEventListener("error", onErr);
+            if (transfer && transfer.length > 0) {
+              w.postMessage(payload, transfer);
+            } else {
+              w.postMessage(payload);
+            }
+          });
+
+        await sendAndWait({ type: "init", width: gw, height: gh, delayCs }, "ready");
+
+        for (let f = 0; f < totalFrames; f++) {
+          if (cancelExportRef.current) {
+            w.terminate();
+            return null;
+          }
+          drawMotionFrame(off, curSpec, Math.min(curDur - 0.01, f / fps), {
+            refImg: refImgRef.current,
+            showProgressBar: true,
+            showWatermark: true,
+          });
+          const rgba = octx.getImageData(0, 0, gw, gh).data;
+          const rgbaBuffer = rgba.buffer;
+          await sendAndWait(
+            { type: "frame", index: f, rgbaBuffer },
+            "frame_done",
+            [rgbaBuffer]
+          );
+          setExportProgress(Math.round(((f + 1) / totalFrames) * 96));
+        }
+
+        if (cancelExportRef.current) {
+          w.terminate();
+          return null;
+        }
+        const done = await sendAndWait<{ blob: Blob }>({ type: "finish" }, "done");
+        w.terminate();
+        return done.blob;
+      } catch {
+        worker?.terminate();
+        // 回退至主线程优化版流式编码
+      }
+    }
+
+    const { createGifStreamEncoder } = await import("@/lib/export-encoders");
+    const encoder = createGifStreamEncoder(gw, gh, delayCs);
+    for (let f = 0; f < totalFrames; f++) {
+      if (cancelExportRef.current) return null;
+      drawMotionFrame(off, curSpec, Math.min(curDur - 0.01, f / fps), {
+        refImg: refImgRef.current,
+        showProgressBar: true,
+        showWatermark: true,
+      });
+      const imgData = octx.getImageData(0, 0, gw, gh).data;
+      encoder.addRgbaFrame(imgData);
+      setExportProgress(Math.round(((f + 1) / totalFrames) * 96));
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    if (cancelExportRef.current) return null;
+    return encoder.finishBlob();
+  }
+
+  // 多格式统一导出：MP4 / WebM / GIF / PNG / SRT / JSON（按需懒加载编码器）
   async function handleExport(format: ExportFormat) {
     if (exportingFormat) return;
     setExportMenuOpen(false);
     setExportStatus(null);
 
-    const canvas = canvasRef.current;
-    const baseName = `${spec.templateId}-${Date.now()}`;
+    const curSpec = specRef.current;
+    const curDur = Math.max(1, curSpec.totalDurationSec || 6);
+    const baseName = `${curSpec.templateId}-${Date.now()}`;
+    const encoders = await import("@/lib/export-encoders");
 
-    // 1. 瞬时格式：PNG 当前帧 / SRT 字幕 / JSON 分镜
+    // 1. 瞬时格式：PNG 当前帧（独立目标分辨率离屏导出）/ SRT 字幕 / JSON 分镜
     if (format === "png") {
-      if (!canvas) return;
-      drawFrame(timeRef.current);
-      canvas.toBlob((blob) => {
+      const off = document.createElement("canvas");
+      off.width = curSpec.width;
+      off.height = curSpec.height;
+      drawMotionFrame(off, curSpec, timeRef.current, {
+        refImg: refImgRef.current,
+        showProgressBar: true,
+        showWatermark: true,
+      });
+      off.toBlob((blob) => {
         if (!blob) {
           showExportStatus("error", "PNG 导出失败");
           return;
         }
-        triggerBlobDownload(blob, `${baseName}.png`);
-        showExportStatus("ok", "已导出 PNG 当前帧");
+        encoders.triggerBlobDownload(blob, `${baseName}.png`);
+        showExportStatus("ok", `已导出 PNG 封面（${curSpec.width}×${curSpec.height}）`);
       }, "image/png");
       return;
     }
 
     if (format === "srt") {
-      const srt = buildSrtFromSpec(spec);
+      const srt = encoders.buildSrtFromSpec(curSpec);
       const blob = new Blob([`\uFEFF${srt}`], {
         type: "text/plain;charset=utf-8",
       });
-      triggerBlobDownload(blob, `${baseName}.srt`);
+      encoders.triggerBlobDownload(blob, `${baseName}.srt`);
       showExportStatus("ok", "已导出 SRT 字幕");
       return;
     }
 
     if (format === "json") {
-      const blob = new Blob([JSON.stringify(spec, null, 2)], {
+      const blob = new Blob([JSON.stringify(curSpec, null, 2)], {
         type: "application/json;charset=utf-8",
       });
-      triggerBlobDownload(blob, `${baseName}.json`);
+      encoders.triggerBlobDownload(blob, `${baseName}.json`);
       showExportStatus("ok", "已导出 JSON 分镜");
       return;
     }
 
-    // 2. GIF 动图（纯前端 GIF89a + LZW，最长边 <= 480px，10fps）
+    // 2. GIF 动图（480p 直接离屏渲染 + Web Worker 流式 LZW 零阻塞）
     if (format === "gif") {
-      if (!canvas) return;
       cancelExportRef.current = false;
       setExportingFormat("gif");
       setExportProgress(0);
       setPlaying(false);
-      const savedTime = timeRef.current;
       try {
-        const scale = Math.min(1, 480 / Math.max(spec.width, spec.height));
-        const gw = Math.max(16, Math.round(spec.width * scale));
-        const gh = Math.max(16, Math.round(spec.height * scale));
+        const scale = Math.min(1, 480 / Math.max(curSpec.width, curSpec.height));
+        const gw = Math.max(16, Math.round(curSpec.width * scale));
+        const gh = Math.max(16, Math.round(curSpec.height * scale));
         const off = document.createElement("canvas");
         off.width = gw;
         off.height = gh;
         const octx = off.getContext("2d", { willReadFrequently: true });
         if (!octx) throw new Error("Canvas 上下文不可用");
 
-        const fps = 10;
-        const totalFrames = Math.max(2, Math.ceil(totalDur * fps));
-        const quantizedFrames: Uint8Array[] = [];
-
-        for (let f = 0; f < totalFrames; f++) {
-          if (cancelExportRef.current) {
-            showExportStatus("ok", "已取消导出");
-            return;
-          }
-          drawFrame(Math.min(totalDur - 0.01, f / fps));
-          octx.drawImage(canvas, 0, 0, gw, gh);
-          const imgData = octx.getImageData(0, 0, gw, gh).data;
-          quantizedFrames.push(quantizeRgbaToPalette(imgData));
-          setExportProgress(Math.round(((f + 1) / totalFrames) * 85));
-          // 让出主线程以实时刷新进度并响应取消按钮
-          await new Promise((r) => setTimeout(r, 0));
-        }
-
-        if (cancelExportRef.current) {
+        const blob = await encodeGifWithWorkerOrFallback(
+          off,
+          octx,
+          gw,
+          gh,
+          10,
+          curSpec,
+          curDur
+        );
+        if (!blob) {
           showExportStatus("ok", "已取消导出");
           return;
         }
-
-        const gifBytes = encodeGif89a(gw, gh, quantizedFrames, Math.round(100 / fps));
         setExportProgress(100);
-        const blob = new Blob([gifBytes.buffer as ArrayBuffer], {
-          type: "image/gif",
-        });
-        triggerBlobDownload(blob, `${baseName}.gif`);
+        encoders.triggerBlobDownload(blob, `${baseName}.gif`);
         showExportStatus("ok", `已导出 GIF（${gw}×${gh}）`);
       } catch {
         showExportStatus("error", "GIF 编码失败，请重试");
       } finally {
-        timeRef.current = savedTime;
-        drawFrame(savedTime);
         setExportingFormat(null);
         setExportProgress(0);
         setPlaying(true);
@@ -305,12 +467,12 @@ export function MotionCanvasPlayer({
       return;
     }
 
-    // 3. MP4 / WebM 视频（浏览器原生 MediaRecorder 30fps）
-    if (!canvas || typeof MediaRecorder === "undefined") {
+    // 3. MP4 / WebM 视频（独立离屏 Canvas + 墙钟同步防止慢动作漂移 + 完整释放 track）
+    if (typeof MediaRecorder === "undefined") {
       showExportStatus("error", "当前浏览器不支持视频录制，请使用 Chrome / Edge");
       return;
     }
-    const mimeType = pickSupportedVideoMime(format);
+    const mimeType = encoders.pickSupportedVideoMime(format);
     if (!mimeType) {
       showExportStatus(
         "error",
@@ -325,11 +487,20 @@ export function MotionCanvasPlayer({
     setExportingFormat(format);
     setExportProgress(0);
     setPlaying(false);
-    const savedTime = timeRef.current;
 
+    let stream: MediaStream | null = null;
     try {
       const fps = 30;
-      const stream = canvas.captureStream(fps);
+      const exportCanvas = document.createElement("canvas");
+      exportCanvas.width = curSpec.width;
+      exportCanvas.height = curSpec.height;
+      drawMotionFrame(exportCanvas, curSpec, 0, {
+        refImg: refImgRef.current,
+        showProgressBar: true,
+        showWatermark: true,
+      });
+
+      stream = exportCanvas.captureStream(fps);
       const recorder = new MediaRecorder(stream, {
         mimeType,
         videoBitsPerSecond: 5_000_000,
@@ -339,34 +510,63 @@ export function MotionCanvasPlayer({
         if (ev.data.size > 0) chunks.push(ev.data);
       };
 
-      const donePromise = new Promise<Blob>((resolve) => {
+      const donePromise = new Promise<Blob>((resolve, reject) => {
         recorder.onstop = () => resolve(new Blob(chunks, { type: mimeType }));
+        recorder.onerror = () =>
+          reject(new Error("MediaRecorder 录制异常"));
       });
 
       recorder.start();
-      const totalFrames = Math.max(1, Math.ceil(totalDur * fps));
-      for (let f = 0; f <= totalFrames; f++) {
-        if (cancelExportRef.current) {
-          recorder.stop();
-          await donePromise;
-          showExportStatus("ok", "已取消导出");
-          return;
-        }
-        drawFrame(Math.min(totalDur, f / fps));
-        if (f % 4 === 0 || f === totalFrames) {
-          setExportProgress(Math.round((f / totalFrames) * 100));
-        }
-        await new Promise((r) => setTimeout(r, 1000 / fps));
+      const startWall = performance.now();
+      let lastPct = -1;
+
+      await new Promise<void>((resolve) => {
+        const step = () => {
+          if (cancelExportRef.current) {
+            resolve();
+            return;
+          }
+          const elapsedSec = (performance.now() - startWall) / 1000;
+          const clampedSec = Math.min(curDur, elapsedSec);
+          drawMotionFrame(exportCanvas, curSpec, clampedSec, {
+            refImg: refImgRef.current,
+            showProgressBar: true,
+            showWatermark: true,
+          });
+          const pct = Math.min(99, Math.round((clampedSec / curDur) * 100));
+          if (pct !== lastPct) {
+            lastPct = pct;
+            setExportProgress(pct);
+          }
+          if (elapsedSec >= curDur) {
+            resolve();
+            return;
+          }
+          requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      });
+
+      if (recorder.state !== "inactive") {
+        recorder.stop();
       }
-      recorder.stop();
       const blob = await donePromise;
-      triggerBlobDownload(blob, `${baseName}.${format}`);
-      showExportStatus("ok", `已导出 ${format.toUpperCase()} 视频`);
+      if (cancelExportRef.current) {
+        showExportStatus("ok", "已取消导出");
+        return;
+      }
+      setExportProgress(100);
+      encoders.triggerBlobDownload(blob, `${baseName}.${format}`);
+      showExportStatus(
+        "ok",
+        `已导出 ${format.toUpperCase()} 视频（${curSpec.width}×${curSpec.height}）`
+      );
     } catch {
       showExportStatus("error", `${format.toUpperCase()} 录制失败，请改选 WebM`);
     } finally {
-      timeRef.current = savedTime;
-      drawFrame(savedTime);
+      if (stream) {
+        stream.getTracks().forEach((tr) => tr.stop());
+      }
       setExportingFormat(null);
       setExportProgress(0);
       setPlaying(true);
@@ -374,12 +574,12 @@ export function MotionCanvasPlayer({
   }
 
   return (
-    <div className="space-y-3">
+    <div ref={containerRef} className="space-y-3">
       <div className="flex items-center justify-center overflow-hidden rounded-[20px] bg-[#0B0E14]">
         <canvas
           ref={canvasRef}
-          width={spec.width}
-          height={spec.height}
+          width={previewSize.width}
+          height={previewSize.height}
           className={
             spec.aspectRatio === "9:16"
               ? "max-h-[460px] w-auto object-contain"
@@ -409,7 +609,7 @@ export function MotionCanvasPlayer({
           type="button"
           onClick={() => {
             timeRef.current = 0;
-            setUiTime(0);
+            syncTimelineDom(0, totalDur);
             drawFrame(0);
             setPlaying(true);
           }}
@@ -420,27 +620,31 @@ export function MotionCanvasPlayer({
         </button>
 
         <input
+          ref={sliderRef}
           type="range"
           min={0}
           max={totalDur}
           step={0.05}
-          value={uiTime}
+          defaultValue={0}
           onChange={(e) => {
             setPlaying(false);
             const nextT = Number(e.target.value);
             timeRef.current = nextT;
-            setUiTime(nextT);
+            syncTimelineDom(nextT, totalDur);
             drawFrame(nextT);
-            const idx = locateSceneIndex(nextT);
+            const idx = locateMotionSceneIndex(specRef.current.scenes, nextT);
             lastSceneIdxRef.current = idx;
-            onActiveSceneChange?.(idx);
+            onSceneChangeRef.current?.(idx);
           }}
           aria-label="时间轴"
           className="mc-slider flex-1"
         />
 
-        <span className="tabular-nums font-mono text-[11px] text-[var(--mc-ink-muted)]">
-          {uiTime.toFixed(1)}s / {totalDur.toFixed(1)}s
+        <span
+          ref={clockRef}
+          className="tabular-nums font-mono text-[11px] text-[var(--mc-ink-muted)]"
+        >
+          0.0s / {totalDur.toFixed(1)}s
         </span>
 
         <div ref={exportMenuRef} className="relative flex items-center gap-1.5">

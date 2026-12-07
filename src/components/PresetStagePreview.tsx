@@ -1,25 +1,33 @@
 "use client";
 
+import { memo } from "react";
 import type { WorkbenchTemplatePreset } from "@/types/template";
 
 interface PresetStagePreviewProps {
   templateId: WorkbenchTemplatePreset["id"];
   accentColor?: string;
+  /** 为 true 时持续播放动效；默认 false 仅在卡片悬停时激活，降低同屏多卡 GPU 消耗 */
+  active?: boolean;
 }
 
 /**
  * 参考图同款极简视觉预览舞台：
  * 不堆文字说明，直接以干净的高对比微缩动效呈现每种标准模板的视觉特征。
  */
-export function PresetStagePreview({
+export const PresetStagePreview = memo(function PresetStagePreview({
   templateId,
   accentColor = "#2563EB",
+  active = false,
 }: PresetStagePreviewProps) {
+  const stageClass = active ? "mc-stage-active" : "mc-stage-hoverable";
+
   if (templateId === "popup-quote") {
     return (
-      <div className="relative flex aspect-[16/10] w-full items-center justify-center overflow-hidden rounded-[16px] bg-[#F5F6F8]">
+      <div
+        className={`${stageClass} relative flex aspect-[16/10] w-full items-center justify-center overflow-hidden rounded-[16px] bg-[#F5F6F8]`}
+      >
         <div
-          className="mc-anim-tilt transform-gpu will-change-transform relative flex h-[58%] w-[64%] flex-col justify-between rounded-2xl p-3.5 shadow-[0_14px_30px_-14px_rgba(37,99,235,0.45)]"
+          className="mc-anim-tilt transform-gpu relative flex h-[58%] w-[64%] flex-col justify-between rounded-2xl p-3.5 shadow-[0_14px_30px_-14px_rgba(37,99,235,0.45)]"
           style={{
             background: `linear-gradient(135deg, ${accentColor}, #6366F1 62%, #E0E7FF)`,
           }}
@@ -39,10 +47,14 @@ export function PresetStagePreview({
 
   if (templateId === "data-pulse") {
     return (
-      <div className="relative flex aspect-[16/10] w-full flex-col items-center justify-center overflow-hidden rounded-[16px] bg-[#0E1015] px-5">
+      <div
+        className={`${stageClass} relative flex aspect-[16/10] w-full flex-col items-center justify-center overflow-hidden rounded-[16px] bg-[#0E1015] px-5`}
+      >
         <div
-          className="pointer-events-none absolute -top-10 left-1/2 h-28 w-40 -translate-x-1/2 rounded-full opacity-35 blur-2xl"
-          style={{ backgroundColor: accentColor }}
+          className="pointer-events-none absolute inset-0 opacity-45"
+          style={{
+            background: `radial-gradient(circle at 50% 8%, ${accentColor}88 0%, transparent 62%)`,
+          }}
         />
         <div className="relative z-10 font-mono text-2xl font-extrabold tracking-tight text-white tabular-nums">
           10,000+
@@ -66,7 +78,9 @@ export function PresetStagePreview({
 
   if (templateId === "split-comparison") {
     return (
-      <div className="relative flex aspect-[16/10] w-full items-center justify-center gap-2 overflow-hidden rounded-[16px] bg-[#10131A] px-3.5">
+      <div
+        className={`${stageClass} relative flex aspect-[16/10] w-full items-center justify-center gap-2 overflow-hidden rounded-[16px] bg-[#10131A] px-3.5`}
+      >
         <div className="flex h-[68%] flex-1 flex-col justify-between rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
           <span className="h-1.5 w-8 rounded-full bg-white/25" />
           <div className="space-y-1.5">
@@ -102,7 +116,9 @@ export function PresetStagePreview({
 
   if (templateId === "story-timeline") {
     return (
-      <div className="relative flex aspect-[16/10] w-full flex-col items-center justify-center overflow-hidden rounded-[16px] bg-[#0D111A] px-4">
+      <div
+        className={`${stageClass} relative flex aspect-[16/10] w-full flex-col items-center justify-center overflow-hidden rounded-[16px] bg-[#0D111A] px-4`}
+      >
         <div className="relative flex w-full items-center justify-between px-2">
           <div className="absolute left-3 right-3 top-1/2 h-[2px] -translate-y-1/2 bg-white/15" />
           <div
@@ -110,7 +126,7 @@ export function PresetStagePreview({
             style={{ backgroundColor: accentColor }}
           />
           {[0, 1, 2, 3].map((dot) => {
-            const active = dot <= 2;
+            const activeDot = dot <= 2;
             const current = dot === 2;
             return (
               <span
@@ -119,8 +135,8 @@ export function PresetStagePreview({
                   current ? "mc-anim-word h-4 w-4" : "h-2.5 w-2.5"
                 }`}
                 style={{
-                  backgroundColor: active ? accentColor : "#1E2433",
-                  borderColor: active ? "#FFFFFF" : "rgba(255,255,255,0.25)",
+                  backgroundColor: activeDot ? accentColor : "#1E2433",
+                  borderColor: activeDot ? "#FFFFFF" : "rgba(255,255,255,0.25)",
                 }}
               />
             );
@@ -142,10 +158,14 @@ export function PresetStagePreview({
 
   if (templateId === "audiogram-wave") {
     return (
-      <div className="relative flex aspect-[16/10] w-full flex-col items-center justify-center overflow-hidden rounded-[16px] bg-[#120F18] px-4">
+      <div
+        className={`${stageClass} relative flex aspect-[16/10] w-full flex-col items-center justify-center overflow-hidden rounded-[16px] bg-[#120F18] px-4`}
+      >
         <div
-          className="pointer-events-none absolute h-24 w-24 rounded-full opacity-30 blur-2xl"
-          style={{ backgroundColor: accentColor }}
+          className="pointer-events-none absolute inset-0 opacity-40"
+          style={{
+            background: `radial-gradient(circle at 50% 48%, ${accentColor}77 0%, transparent 58%)`,
+          }}
         />
         <div className="relative z-10 flex items-center gap-3">
           <div
@@ -177,7 +197,9 @@ export function PresetStagePreview({
 
   if (templateId === "pixel-dialogue") {
     return (
-      <div className="relative flex aspect-[16/10] w-full flex-col justify-between overflow-hidden rounded-[16px] bg-[#0B1026] p-3 font-mono">
+      <div
+        className={`${stageClass} relative flex aspect-[16/10] w-full flex-col justify-between overflow-hidden rounded-[16px] bg-[#0B1026] p-3 font-mono`}
+      >
         <div className="flex items-center justify-between">
           <div className="mc-anim-hop flex items-end gap-1">
             <div className="grid grid-cols-3 gap-[2px]">
@@ -219,7 +241,9 @@ export function PresetStagePreview({
   }
 
   return (
-    <div className="relative flex aspect-[16/10] w-full items-center justify-center overflow-hidden rounded-[16px] bg-[#0F1115]">
+    <div
+      className={`${stageClass} relative flex aspect-[16/10] w-full items-center justify-center overflow-hidden rounded-[16px] bg-[#0F1115]`}
+    >
       <div className="relative flex h-[78%] w-[38%] flex-col items-center justify-center overflow-hidden rounded-xl border border-white/10 bg-[#171A21] px-2">
         <span className="h-1 w-6 rounded-full bg-white/25" />
         <div
@@ -236,4 +260,4 @@ export function PresetStagePreview({
       </div>
     </div>
   );
-}
+});

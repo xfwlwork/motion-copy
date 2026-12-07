@@ -15,6 +15,7 @@ import {
 import { MOTION_CATEGORIES, type TemplateRecord } from "@/types/template";
 import { apiFetch } from "@/lib/api-client";
 import { AdminPagination } from "@/components/AdminPagination";
+import { ThemedSelect } from "@/components/ThemedSelect";
 
 interface AdminTemplatesResponse {
   counts: { all: number; pending: number; published: number; rejected: number };
@@ -405,20 +406,24 @@ export default function AdminTemplatesPage() {
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="mb-1 block text-xs font-semibold">审核状态</label>
-                <select
+                <ThemedSelect
                   value={editing.reviewStatus ?? "published"}
-                  onChange={(e) =>
+                  onChange={(v) =>
                     setEditing({
                       ...editing,
-                      reviewStatus: e.target.value as TemplateRecord["reviewStatus"],
+                      reviewStatus: v as TemplateRecord["reviewStatus"],
                     })
                   }
-                  className="w-full rounded-xl border border-[var(--mc-border)] bg-[var(--mc-bg)] px-3 py-2 text-xs"
-                >
-                  <option value="pending">待审核 (pending)</option>
-                  <option value="published">已上架 (published)</option>
-                  <option value="rejected">已驳回 (rejected)</option>
-                </select>
+                  ariaLabel="审核状态"
+                  size="md"
+                  variant="rounded"
+                  className="w-full"
+                  options={[
+                    { value: "pending", label: "待审核 (pending)" },
+                    { value: "published", label: "已上架 (published)" },
+                    { value: "rejected", label: "已驳回 (rejected)" },
+                  ]}
+                />
               </div>
               <div>
                 <label className="mb-1 block text-xs font-semibold">审核备注</label>

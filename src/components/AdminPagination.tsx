@@ -1,6 +1,7 @@
 "use client";
 
 import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ThemedSelect } from "@/components/ThemedSelect";
 
 interface AdminPaginationProps {
   page: number;
@@ -42,18 +43,18 @@ export function AdminPagination({
     <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--mc-border)]/70 px-4 py-3 text-xs">
       <div className="flex items-center gap-2.5 text-[var(--mc-ink-muted)]">
         <span className="font-mono tabular-nums">共 {total} 条</span>
-        <select
-          value={pageSize}
-          onChange={(e) => onPageSizeChange(Number(e.target.value))}
-          aria-label="每页条数"
-          className="cursor-pointer rounded-full border border-[var(--mc-border)] bg-[var(--mc-surface)] px-2.5 py-1 font-mono text-[11px] text-[var(--mc-ink)] focus:outline-none"
-        >
-          {pageSizeOptions.map((n) => (
-            <option key={n} value={n}>
-              {n} / 页
-            </option>
-          ))}
-        </select>
+        <ThemedSelect
+          value={String(pageSize)}
+          onChange={(v) => onPageSizeChange(Number(v))}
+          ariaLabel="每页条数"
+          size="xs"
+          placement="top"
+          options={pageSizeOptions.map((n) => ({
+            value: String(n),
+            label: `${n} / 页`,
+          }))}
+          className="font-mono"
+        />
       </div>
 
       <div className="flex items-center gap-1">

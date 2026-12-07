@@ -22,6 +22,7 @@ from ..schemas import (
     RegisterRequest,
     UserPublic,
 )
+from ..services.credit_service import get_points_rules, resolve_effective_membership
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -59,7 +60,8 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
         else "user"
     )
     init_tier = "svip" if role == "admin" else "free"
-    init_credits = 500 if role == "admin" else 50
+    rules = get_points_rules(db)
+    init_credits = 500 if role == "admin" else int(rules.get("register_bonus_credits", 50))
 
     user = User(
         username=username,
@@ -73,15 +75,17 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
     )
     db.add(user)
     db.flush()
-    db.add(
-        CreditLog(
-            user_id=user.id,
-            delta=init_credits,
-            balance_after=init_credits,
-            reason="新账号注册初始赠送积分",
-            operator="system",
+    if init_credits > 0:
+        db.add(
+            CreditLog(
+                user_id=user.id,
+                delta=init_credits,
+                balance_after=init_credits,
+                biz_type="register_bonus",
+                reason="新账号注册初始赠送积分",
+                operator="system",
+            )
         )
-    )
     db.commit()
     db.refresh(user)
 
@@ -108,6 +112,7 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
             detail="该账号已被管理员停用",
         )
 
+    resolve_effective_membership(db, user, auto_persist=False)
     user.last_login_at = datetime.now(timezone.utc)
     db.commit()
     db.refresh(user)

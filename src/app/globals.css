@@ -1,6 +1,7 @@
 @import "tailwindcss";
 
-:root {
+:root,
+:root[data-theme="studio-minimal"] {
   color-scheme: light;
   --mc-bg: #f3f4f6;
   --mc-surface: #ffffff;
@@ -23,6 +24,66 @@
   --mc-duration-fast: 150ms;
   --mc-duration-base: 220ms;
   --mc-duration-drawer: 300ms;
+}
+
+:root[data-theme="nordic-sky"] {
+  color-scheme: light;
+  --mc-bg: #f4f7fa;
+  --mc-surface: #ffffff;
+  --mc-surface-muted: #eef3f8;
+  --mc-sidebar: #ffffff;
+  --mc-ink: #0f172a;
+  --mc-ink-muted: #64748b;
+  --mc-border: #e2e8f0;
+  --mc-accent: #2563eb;
+  --mc-accent-ink: #ffffff;
+  --mc-signal: #2563eb;
+  --mc-lime: #2563eb;
+}
+
+:root[data-theme="obsidian-amber"] {
+  color-scheme: dark;
+  --mc-bg: #0b0c0f;
+  --mc-surface: #15171c;
+  --mc-surface-muted: #1e2128;
+  --mc-sidebar: #101216;
+  --mc-ink: #f4f4f5;
+  --mc-ink-muted: #8b909a;
+  --mc-border: #252932;
+  --mc-accent: #ffffff;
+  --mc-accent-ink: #111111;
+  --mc-signal: #f59e0b;
+  --mc-lime: #ffffff;
+}
+
+:root[data-theme="paper-lime"] {
+  color-scheme: light;
+  --mc-bg: #f7f5f0;
+  --mc-surface: #ffffff;
+  --mc-surface-muted: #efece6;
+  --mc-sidebar: #f2efe8;
+  --mc-ink: #181818;
+  --mc-ink-muted: #6b6860;
+  --mc-border: #e5e1d8;
+  --mc-accent: #c5f038;
+  --mc-accent-ink: #181818;
+  --mc-signal: #181818;
+  --mc-lime: #c5f038;
+}
+
+:root[data-theme="midnight-violet"] {
+  color-scheme: dark;
+  --mc-bg: #0b0a14;
+  --mc-surface: #151326;
+  --mc-surface-muted: #1f1c36;
+  --mc-sidebar: #100e1d;
+  --mc-ink: #f5f3ff;
+  --mc-ink-muted: #a5a1c2;
+  --mc-border: #2b264a;
+  --mc-accent: #a855f7;
+  --mc-accent-ink: #ffffff;
+  --mc-signal: #a855f7;
+  --mc-lime: #a855f7;
 }
 
 body {
@@ -178,6 +239,73 @@ body {
   animation: mc-spin-slow 8s linear infinite;
 }
 
+/* 统一主题下拉框（兼容全部 5 套明暗主题 CSS 变量） */
+select {
+  background-color: var(--mc-surface);
+  color: var(--mc-ink);
+  border-color: var(--mc-border);
+}
+
+select option {
+  background-color: var(--mc-surface);
+  color: var(--mc-ink);
+}
+
+@keyframes mc-select-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.mc-select-trigger {
+  background-color: var(--mc-surface);
+  color: var(--mc-ink);
+  border: 1px solid color-mix(in srgb, var(--mc-border) 88%, transparent);
+  transition:
+    border-color var(--mc-duration-fast) var(--mc-ease),
+    background-color var(--mc-duration-fast) var(--mc-ease),
+    box-shadow var(--mc-duration-fast) var(--mc-ease);
+}
+
+.mc-select-trigger:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--mc-ink) 35%, transparent);
+}
+
+.mc-select-trigger[data-open="true"] {
+  border-color: var(--mc-ink);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--mc-ink) 10%, transparent);
+}
+
+.mc-select-popover {
+  background-color: var(--mc-surface);
+  color: var(--mc-ink);
+  border: 1px solid color-mix(in srgb, var(--mc-border) 90%, transparent);
+  box-shadow: var(--mc-shadow-card-hover);
+  animation: mc-select-pop-in 140ms var(--mc-ease) both;
+}
+
+.mc-select-option {
+  color: var(--mc-ink);
+  transition:
+    background-color var(--mc-duration-fast) var(--mc-ease),
+    color var(--mc-duration-fast) var(--mc-ease);
+}
+
+.mc-select-option:hover:not(:disabled),
+.mc-select-option[data-highlighted="true"]:not(:disabled) {
+  background-color: var(--mc-surface-muted);
+}
+
+.mc-select-option[data-selected="true"] {
+  background-color: color-mix(in srgb, var(--mc-ink) 8%, var(--mc-surface));
+  font-weight: 600;
+}
+
 .mc-anim-hop {
   animation: mc-pixel-hop 1.4s steps(2, end) infinite;
 }
@@ -185,6 +313,47 @@ body {
 .mc-anim-wave {
   transform-origin: center;
   animation: mc-wave-dance 1.3s ease-in-out infinite;
+}
+
+/* 列表卡片中的微动效默认静止，仅在卡片或父容器悬停时播放，避免 20+ 并发无限动画消耗 GPU */
+.mc-stage-hoverable .mc-anim-tilt,
+.mc-stage-hoverable .mc-anim-bar,
+.mc-stage-hoverable .mc-anim-shimmer,
+.mc-stage-hoverable .mc-anim-word,
+.mc-stage-hoverable .mc-anim-spin,
+.mc-stage-hoverable .mc-anim-hop,
+.mc-stage-hoverable .mc-anim-wave {
+  animation-play-state: paused;
+}
+
+.group:hover .mc-stage-hoverable .mc-anim-tilt,
+.group:hover .mc-stage-hoverable .mc-anim-bar,
+.group:hover .mc-stage-hoverable .mc-anim-shimmer,
+.group:hover .mc-stage-hoverable .mc-anim-word,
+.group:hover .mc-stage-hoverable .mc-anim-spin,
+.group:hover .mc-stage-hoverable .mc-anim-hop,
+.group:hover .mc-stage-hoverable .mc-anim-wave,
+.mc-stage-hoverable:hover .mc-anim-tilt,
+.mc-stage-hoverable:hover .mc-anim-bar,
+.mc-stage-hoverable:hover .mc-anim-shimmer,
+.mc-stage-hoverable:hover .mc-anim-word,
+.mc-stage-hoverable:hover .mc-anim-spin,
+.mc-stage-hoverable:hover .mc-anim-hop,
+.mc-stage-hoverable:hover .mc-anim-wave {
+  animation-play-state: running;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mc-anim-tilt,
+  .mc-anim-bar,
+  .mc-anim-shimmer,
+  .mc-anim-word,
+  .mc-anim-spin,
+  .mc-anim-hop,
+  .mc-anim-wave,
+  .mc-drawer-enter {
+    animation: none !important;
+  }
 }
 
 input[type="range"].mc-slider {

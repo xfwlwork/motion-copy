@@ -1,14 +1,17 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   Bot,
+  CalendarCheck2,
   ChevronLeft,
   ChevronRight,
   Coins,
   Compass,
+  Cpu,
   Crown,
   FileCheck2,
   Film,
@@ -23,10 +26,17 @@ import {
   Wand2,
   X,
 } from "lucide-react";
-import { useAuth } from "@/contexts/AuthContext";
+import { useAuthState, useLoginModal } from "@/contexts/AuthContext";
 import { useTheme } from "@/contexts/ThemeContext";
-import { ThemePickerModal } from "./ThemePickerModal";
-import { LoginModal } from "./LoginModal";
+
+const ThemePickerModal = dynamic(
+  () => import("./ThemePickerModal").then((m) => m.ThemePickerModal),
+  { ssr: false }
+);
+const LoginModal = dynamic(
+  () => import("./LoginModal").then((m) => m.LoginModal),
+  { ssr: false }
+);
 
 const SIDEBAR_KEY = "motioncopy_sidebar_collapsed_v1";
 
@@ -58,10 +68,22 @@ const ADMIN_NAV = [
     permission: "users:manage",
   },
   {
+    href: "/admin/membership",
+    label: "会员积分",
+    icon: Crown,
+    permission: "users:manage",
+  },
+  {
     href: "/admin/crawler",
     label: "采集",
     icon: Bot,
     permission: "crawler:manage",
+  },
+  {
+    href: "/admin/ai",
+    label: "AI 配置",
+    icon: Cpu,
+    permission: "ai:manage",
   },
 ];
 
@@ -72,14 +94,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     hasAdmin,
     hasPermission,
     hasAnyAdminPermission,
-    setLoginModalOpen,
     logout,
-  } = useAuth();
+  } = useAuthState();
+  const { loginModalOpen, setLoginModalOpen } = useLoginModal();
   const { preset } = useTheme();
 
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [themeOpen, setThemeOpen] = useState(false);
+  const closeTheme = useCallback(() => setThemeOpen(false), []);
 
   useEffect(() => {
     try {
@@ -270,6 +293,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       {user.membership_tier === "svip" && (
                         <Crown className="h-3 w-3 shrink-0 text-amber-500" />
                       )}
+                      {user.membership_tier === "pro" && (
+                        <span className="rounded bg-indigo-600 px-1 py-0.2 font-mono text-[9px] font-bold text-white">
+                          PRO
+                        </span>
+                      )}
                     </div>
                     <div className="flex items-center gap-1 font-mono text-[10px] text-[var(--mc-ink-muted)]">
                       <Coins className="h-2.5 w-2.5 text-amber-500" />
@@ -278,14 +306,26 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   </div>
                 )}
               </Link>
-              <button
-                type="button"
-                onClick={logout}
-                aria-label="退出登录"
-                className="cursor-pointer rounded-lg p-1.5 text-[var(--mc-ink-muted)] transition hover:text-[var(--mc-ink)]"
-              >
-                <LogOut className="h-3.5 w-3.5" />
-              </button>
+              <div className="flex items-center gap-0.5">
+                {!compact && (
+                  <Link
+                    href="/me?tab=checkin"
+                    aria-label="每日签到"
+                    title="每日签到领积分"
+                    className="rounded-lg p-1.5 text-[var(--mc-ink-muted)] transition hover:text-amber-500"
+                  >
+                    <CalendarCheck2 className="h-3.5 w-3.5" />
+                  </Link>
+                )}
+                <button
+                  type="button"
+                  onClick={logout}
+                  aria-label="退出登录"
+                  className="cursor-pointer rounded-lg p-1.5 text-[var(--mc-ink-muted)] transition hover:text-[var(--mc-ink)]"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
           ) : (
             <button
@@ -355,8 +395,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <div className="flex-1">{children}</div>
       </div>
 
-      <ThemePickerModal open={themeOpen} onClose={() => setThemeOpen(false)} />
-      <LoginModal />
+      {themeOpen && <ThemePickerModal open={themeOpen} onClose={closeTheme} />}
+      {loginModalOpen && <LoginModal />}
     </div>
   );
 }

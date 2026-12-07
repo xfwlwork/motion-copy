@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Check, Search, X } from "lucide-react";
 import type { WorkbenchTemplatePreset } from "@/types/template";
 import { PresetStagePreview } from "@/components/PresetStagePreview";
+import { ThemedSelect } from "@/components/ThemedSelect";
 
 interface WorkbenchTemplatePickerModalProps {
   open: boolean;
@@ -114,18 +115,16 @@ export function WorkbenchTemplatePickerModal({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <select
+            <ThemedSelect
               value={aspectRatio}
-              onChange={(e) => setAspectRatio(e.target.value)}
-              aria-label="按画幅筛选"
-              className="cursor-pointer rounded-full border border-[var(--mc-border)] bg-[var(--mc-surface)] px-3 py-1 text-xs text-[var(--mc-ink)] focus:outline-none"
-            >
-              {ratios.map((r) => (
-                <option key={r} value={r}>
-                  {r === "全部" ? "全部画幅" : r}
-                </option>
-              ))}
-            </select>
+              onChange={setAspectRatio}
+              ariaLabel="按画幅筛选"
+              size="xs"
+              options={ratios.map((r) => ({
+                value: r,
+                label: r === "全部" ? "全部画幅" : r,
+              }))}
+            />
 
             <div className="relative">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--mc-ink-muted)]" />

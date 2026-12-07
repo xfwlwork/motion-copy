@@ -2,10 +2,12 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, ExternalLink, Film, Terminal } from "lucide-react";
 import { getTemplateBySlug } from "@/lib/store";
+import { fetchBackendPublicJson } from "@/lib/server-backend";
+import type { TemplateRecord } from "@/types/template";
 import { CopyButton } from "@/components/CopyButton";
 import { RemixStudio } from "@/components/RemixStudio";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 300;
 
 export default async function TemplateDetailPage({
   params,
@@ -13,7 +15,12 @@ export default async function TemplateDetailPage({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
-  const template = await getTemplateBySlug(slug);
+  // 优先读取 FastAPI 数据库（与广场/制作页数据源统一），不可达时优雅回退本地模板缓存
+  const template =
+    (await fetchBackendPublicJson<TemplateRecord>(
+      `/templates/${encodeURIComponent(slug)}`,
+      300
+    )) ?? (await getTemplateBySlug(slug));
 
   if (!template) {
     notFound();

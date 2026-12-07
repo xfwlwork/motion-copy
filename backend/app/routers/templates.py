@@ -1,37 +1,74 @@
 from __future__ import annotations
 
+import hashlib
 import json
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from typing import Literal
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy.orm import Session
 
 from ..auth import get_current_user, get_optional_user, get_permissions_for_role
 from ..database import get_db
 from ..models import Favorite, RemixDraft, Template, User
 from ..schemas import RemixDraftCreate, RemixDraftOut
+from ..services.cache import app_cache
 from ..services.serializer import serialize_template
 
 router = APIRouter(tags=["templates"])
 
+TEMPLATES_CACHE_NS = "templates"
+TEMPLATES_CACHE_TTL = 60.0
+SUMMARY_OMIT_KEYS = frozenset(
+    {"remixPrompt", "compositions", "entryFiles", "tracks", "commands"}
+)
+
+
+def _get_published_serialized(db: Session) -> list[dict]:
+    def _load() -> list[dict]:
+        rows = db.query(Template).filter(Template.review_status == "published").all()
+        return [serialize_template(r) for r in rows]
+
+    return app_cache.get_or_set(
+        TEMPLATES_CACHE_NS, "published_all", TEMPLATES_CACHE_TTL, _load
+    )
+
+
+def _to_summary_card(item: dict) -> dict:
+    return {k: v for k, v in item.items() if k not in SUMMARY_OMIT_KEYS}
+
 
 @router.get("/templates")
 def list_public_templates(
+    request: Request,
+    response: Response,
     q: str = Query(default=""),
     cat: str = Query(default=""),
     fw: str = Query(default=""),
     dur: str = Query(default=""),
     sort: str = Query(default="recommended"),
     featured: bool | None = Query(default=None),
+    fields: Literal["full", "summary"] = Query(default="full"),
     db: Session = Depends(get_db),
 ):
-    """公开广场列表：仅返回已审核上架（published）的模板"""
-    query = db.query(Template).filter(Template.review_status == "published")
-    if fw and fw != "all":
-        query = query.filter(Template.framework == fw)
-    if featured is True:
-        query = query.filter(Template.is_featured == True)  # noqa: E712
+    """公开广场列表：仅返回已审核上架（published）的模板，复用进程内 TTL 缓存并支持 ETag"""
+    ver = app_cache.version(TEMPLATES_CACHE_NS)
+    etag_raw = f"v{ver}:{q}:{cat}:{fw}:{dur}:{sort}:{featured}:{fields}"
+    etag = f'W/"tpl-{hashlib.md5(etag_raw.encode("utf-8")).hexdigest()[:16]}"'
+    response.headers["Cache-Control"] = "public, max-age=30, stale-while-revalidate=60"
+    response.headers["ETag"] = etag
+    if request.headers.get("if-none-match") == etag:
+        return Response(
+            status_code=status.HTTP_304_NOT_MODIFIED,
+            headers={
+                "ETag": etag,
+                "Cache-Control": "public, max-age=30, stale-while-revalidate=60",
+            },
+        )
 
-    rows = query.all()
-    items = [serialize_template(r) for r in rows]
+    items = list(_get_published_serialized(db))
+    if fw and fw != "all":
+        items = [i for i in items if i.get("framework") == fw]
+    if featured is True:
+        items = [i for i in items if i.get("isFeatured")]
 
     # 内存精细筛选（分类 JSON 数组、时长、多字段模糊搜索）
     if cat and cat != "全部":
@@ -75,32 +112,59 @@ def list_public_templates(
             reverse=True,
         )
 
+    if fields == "summary":
+        items = [_to_summary_card(i) for i in items]
+
     return {"total": len(items), "items": items}
 
 
 @router.get("/templates/stats")
-def get_public_stats(db: Session = Depends(get_db)):
-    """首页工作台总览真实统计数据"""
-    published = db.query(Template).filter(Template.review_status == "published").all()
-    pending_count = db.query(Template).filter(Template.review_status == "pending").count()
-    serialized = [serialize_template(t) for t in published]
-    total_vars = sum(len(t.get("variables", [])) for t in serialized)
-    ready_media = sum(
-        1 for t in serialized if t.get("media", {}).get("status") in ("ready", "external_only")
-    )
-    featured = [t for t in serialized if t.get("isFeatured")][:4]
-    if not featured:
-        featured = serialized[:4]
-    recent = sorted(serialized, key=lambda x: x.get("ingestedAt", ""), reverse=True)[:5]
+def get_public_stats(
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    """首页工作台总览真实统计数据（复用进程内 TTL 缓存）"""
+    ver = app_cache.version(TEMPLATES_CACHE_NS)
+    etag = f'W/"tpl-stats-v{ver}"'
+    response.headers["Cache-Control"] = "public, max-age=30, stale-while-revalidate=60"
+    response.headers["ETag"] = etag
+    if request.headers.get("if-none-match") == etag:
+        return Response(
+            status_code=status.HTTP_304_NOT_MODIFIED,
+            headers={
+                "ETag": etag,
+                "Cache-Control": "public, max-age=30, stale-while-revalidate=60",
+            },
+        )
 
-    return {
-        "publishedCount": len(serialized),
-        "pendingCount": pending_count,
-        "totalVariables": total_vars,
-        "readyMediaCount": ready_media,
-        "featured": featured,
-        "recent": recent,
-    }
+    def _compute_stats() -> dict:
+        serialized = _get_published_serialized(db)
+        pending_count = (
+            db.query(Template).filter(Template.review_status == "pending").count()
+        )
+        total_vars = sum(len(t.get("variables", [])) for t in serialized)
+        ready_media = sum(
+            1
+            for t in serialized
+            if t.get("media", {}).get("status") in ("ready", "external_only")
+        )
+        featured = [t for t in serialized if t.get("isFeatured")][:4]
+        if not featured:
+            featured = serialized[:4]
+        recent = sorted(serialized, key=lambda x: x.get("ingestedAt", ""), reverse=True)[:5]
+        return {
+            "publishedCount": len(serialized),
+            "pendingCount": pending_count,
+            "totalVariables": total_vars,
+            "readyMediaCount": ready_media,
+            "featured": [_to_summary_card(t) for t in featured],
+            "recent": [_to_summary_card(t) for t in recent],
+        }
+
+    return app_cache.get_or_set(
+        TEMPLATES_CACHE_NS, "public_stats", TEMPLATES_CACHE_TTL, _compute_stats
+    )
 
 
 @router.get("/templates/{slug}")
@@ -228,7 +292,7 @@ def create_my_draft(
         template_slug=draft.template_slug,
         template_title=draft.template_title,
         name=draft.name,
-        config=json.loads(draft.config_json or "{}"),
+        config=payload.config,
         generated_prompt=draft.generated_prompt,
         created_at=draft.created_at,
         updated_at=draft.updated_at,

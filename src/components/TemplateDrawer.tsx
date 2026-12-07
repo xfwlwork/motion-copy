@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import Link from "next/link";
 import {
   ChevronLeft,
@@ -41,13 +41,19 @@ export function TemplateDrawer({
   onSelectTemplate,
   onToast,
 }: TemplateDrawerProps) {
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const onNavigateRef = useRef(onNavigate);
+  onNavigateRef.current = onNavigate;
+  const templateSlug = template?.slug ?? null;
+
   useEffect(() => {
-    if (!template) return;
+    if (!templateSlug) return;
 
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
         e.preventDefault();
-        onClose();
+        onCloseRef.current();
         return;
       }
       const target = e.target as HTMLElement | null;
@@ -62,10 +68,10 @@ export function TemplateDrawer({
       }
       if (e.key === "ArrowLeft") {
         e.preventDefault();
-        onNavigate(-1);
+        onNavigateRef.current(-1);
       } else if (e.key === "ArrowRight") {
         e.preventDefault();
-        onNavigate(1);
+        onNavigateRef.current(1);
       }
     }
 
@@ -76,7 +82,7 @@ export function TemplateDrawer({
       document.body.style.overflow = prevOverflow;
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [template, onClose, onNavigate]);
+  }, [templateSlug]);
 
   const relatedTemplates = useMemo(() => {
     if (!template) return [];

@@ -2,7 +2,16 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Bot, FileCheck2, Film, Lock, Shield, Users } from "lucide-react";
+import {
+  Bot,
+  Crown,
+  FileCheck2,
+  Film,
+  Lock,
+  Shield,
+  Sparkles,
+  Users,
+} from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 
 const SUB_TABS = [
@@ -25,10 +34,22 @@ const SUB_TABS = [
     perm: "users:manage",
   },
   {
+    href: "/admin/membership",
+    label: "会员积分",
+    icon: Crown,
+    perm: "users:manage",
+  },
+  {
     href: "/admin/crawler",
     label: "采集",
     icon: Bot,
     perm: "crawler:manage",
+  },
+  {
+    href: "/admin/ai",
+    label: "AI 配置",
+    icon: Sparkles,
+    perm: "ai:manage",
   },
 ];
 

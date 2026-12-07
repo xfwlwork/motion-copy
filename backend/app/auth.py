@@ -15,6 +15,7 @@ from .config import settings
 from .database import get_db
 from .models import User
 from .schemas import UserPublic
+from .services.credit_service import ensure_utc, normalize_tier, resolve_effective_membership
 
 ROLE_PERMISSIONS: dict[str, list[str]] = {
     "admin": [
@@ -23,6 +24,7 @@ ROLE_PERMISSIONS: dict[str, list[str]] = {
         "works:manage",
         "users:manage",
         "crawler:manage",
+        "ai:manage",
     ],
     "editor": [
         "templates:review",
@@ -73,12 +75,15 @@ def create_access_token(user: User) -> str:
 
 
 def serialize_user(user: User) -> UserPublic:
+    tier = normalize_tier(getattr(user, "membership_tier", "free"))
+    expires_at = ensure_utc(getattr(user, "membership_expires_at", None))
     return UserPublic(
         id=user.id,
         username=user.username,
         email=user.email,
         role=user.role,  # type: ignore[arg-type]
-        membership_tier=getattr(user, "membership_tier", "free") or "free",  # type: ignore[arg-type]
+        membership_tier=tier,  # type: ignore[arg-type]
+        membership_expires_at=expires_at,
         credits=int(getattr(user, "credits", 0) or 0),
         permissions=get_permissions_for_role(user.role),
         is_active=user.is_active,
@@ -109,6 +114,7 @@ def get_optional_user(
     user = db.query(User).filter(User.id == user_id).first()
     if not user or not user.is_active:
         return None
+    resolve_effective_membership(db, user, auto_persist=True)
     return user
 
 

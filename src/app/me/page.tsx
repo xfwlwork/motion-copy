@@ -1,9 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import {
   Bookmark,
+  CalendarCheck2,
   CheckCircle2,
   Clock,
   Coins,
@@ -21,10 +23,23 @@ import {
   Trash2,
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
-import { apiFetch } from "@/lib/api-client";
+import { apiFetch, cachedApiFetch, isAbortError } from "@/lib/api-client";
+import {
+  CREDIT_BIZ_TYPE_LABELS,
+  formatMembershipExpiry,
+  getTierLabel,
+  TIER_META,
+} from "@/lib/membership";
 import { AdminPagination } from "@/components/AdminPagination";
-import { WorkbenchJobModal } from "@/components/WorkbenchJobModal";
+import { CheckinCalendarCard } from "@/components/CheckinCalendarCard";
+import { MembershipCenterPanel } from "@/components/MembershipCenterPanel";
+import { ThemedSelect } from "@/components/ThemedSelect";
 import { WorkbenchThumbPreview } from "@/components/WorkbenchThumbPreview";
+
+const WorkbenchJobModal = dynamic(
+  () => import("@/components/WorkbenchJobModal").then((m) => m.WorkbenchJobModal),
+  { ssr: false }
+);
 import {
   formatElapsedDuration,
   formatFullDateTime,
@@ -32,6 +47,8 @@ import {
 } from "@/lib/time-format";
 import type {
   CreditLogRecord,
+  CreditLogsPageResponse,
+  MembershipOverviewResponse,
   RemixDraftRecord,
   SpeedTier,
   TemplateRecord,
@@ -40,7 +57,14 @@ import type {
   WorkbenchTemplatePreset,
 } from "@/types/template";
 
-type MeTab = "works" | "credits" | "favorites" | "drafts" | "profile";
+type MeTab =
+  | "works"
+  | "checkin"
+  | "membership"
+  | "credits"
+  | "favorites"
+  | "drafts"
+  | "profile";
 type WorkStatusFilter = "all" | "completed" | "active" | "failed";
 
 const STATUS_META: Record<string, { label: string; dot: string }> = {
@@ -57,11 +81,30 @@ const TIER_LABELS: Record<SpeedTier, string> = {
 };
 
 export default function MePage() {
-  const { user, setLoginModalOpen, logout } = useAuth();
+  const { user, setLoginModalOpen, logout, refreshMe } = useAuth();
   const [tab, setTab] = useState<MeTab>("works");
   const [favItems, setFavItems] = useState<TemplateRecord[]>([]);
   const [drafts, setDrafts] = useState<RemixDraftRecord[]>([]);
+
+  // 会员中心与签到总览状态
+  const [membershipOverview, setMembershipOverview] =
+    useState<MembershipOverviewResponse | null>(null);
+
+  // 积分流水（分页 + 筛选 + 统计）
   const [creditLogs, setCreditLogs] = useState<CreditLogRecord[]>([]);
+  const [creditSummary, setCreditSummary] = useState({
+    total_earned: 0,
+    total_spent: 0,
+    month_earned: 0,
+    month_spent: 0,
+  });
+  const [creditPage, setCreditPage] = useState(1);
+  const [creditPageSize, setCreditPageSize] = useState(15);
+  const [creditTotal, setCreditTotal] = useState(0);
+  const [creditTotalPages, setCreditTotalPages] = useState(1);
+  const [creditBizType, setCreditBizType] = useState("all");
+  const [creditDirection, setCreditDirection] = useState<"all" | "in" | "out">("all");
+  const [creditsLoading, setCreditsLoading] = useState(false);
 
   // 作品库分页与筛选状态
   const [templates, setTemplates] = useState<WorkbenchTemplatePreset[]>([]);
@@ -81,18 +124,36 @@ export default function MePage() {
   );
 
   const [toast, setToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const loadedTabsRef = useRef<{
+    favorites: boolean;
+    drafts: boolean;
+    credits: boolean;
+  }>({ favorites: false, drafts: false, credits: false });
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast((c) => (c === msg ? null : c)), 2200);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(
+      () => setToast((c) => (c === msg ? null : c)),
+      2200
+    );
   }, []);
 
-  // 支持通过 /me?tab=works 等 URL 参数定位 Tab
+  // 支持通过 /me?tab=checkin 等 URL 参数定位 Tab
   useEffect(() => {
     if (typeof window === "undefined") return;
     const t = new URLSearchParams(window.location.search).get("tab");
     if (
       t === "works" ||
+      t === "checkin" ||
+      t === "membership" ||
       t === "credits" ||
       t === "favorites" ||
       t === "drafts" ||
@@ -112,63 +173,152 @@ export default function MePage() {
   }, [worksQueryInput]);
 
   useEffect(() => {
-    apiFetch<{ templates: WorkbenchTemplatePreset[] }>("/workbench/presets")
+    const ctrl = new AbortController();
+    cachedApiFetch<{ templates: WorkbenchTemplatePreset[] }>(
+      "/workbench/presets",
+      300_000,
+      { signal: ctrl.signal }
+    )
       .then((res) => setTemplates(res.templates))
       .catch(() => {});
+    return () => ctrl.abort();
   }, []);
 
+  // 用户切换或退出时重置 Tab 懒加载标记
   useEffect(() => {
+    loadedTabsRef.current = { favorites: false, drafts: false, credits: false };
+    if (!user) {
+      setFavItems([]);
+      setDrafts([]);
+      setCreditLogs([]);
+      setMembershipOverview(null);
+    }
+  }, [user?.id, user]);
+
+  const loadMembershipOverview = useCallback(async () => {
     if (!user) return;
-    apiFetch<{ items: TemplateRecord[] }>("/me/favorites")
-      .then((res) => setFavItems(res.items))
-      .catch(() => {});
-    apiFetch<RemixDraftRecord[]>("/me/drafts")
-      .then(setDrafts)
-      .catch(() => {});
-    apiFetch<{ logs: CreditLogRecord[] }>("/workbench/credits")
-      .then((res) => setCreditLogs(res.logs))
-      .catch(() => {});
+    try {
+      const data = await apiFetch<MembershipOverviewResponse>(
+        "/membership/overview"
+      );
+      setMembershipOverview(data);
+    } catch {
+      // 忽略静默错误
+    }
   }, [user]);
 
-  const loadWorks = useCallback(async () => {
-    if (!user) {
-      setWorks([]);
-      setWorksTotal(0);
-      setWorksTotalPages(1);
-      return;
+  const loadCreditLogs = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!user) return;
+      setCreditsLoading(true);
+      try {
+        const params = new URLSearchParams({
+          page: String(creditPage),
+          page_size: String(creditPageSize),
+          biz_type: creditBizType,
+          direction: creditDirection,
+        });
+        const res = await apiFetch<CreditLogsPageResponse>(
+          `/credits/logs?${params.toString()}`,
+          { signal }
+        );
+        if (signal?.aborted) return;
+        setCreditLogs(res.items);
+        setCreditSummary(res.summary);
+        setCreditTotal(res.total);
+        setCreditTotalPages(res.total_pages);
+        if (res.page !== creditPage) setCreditPage(res.page);
+      } catch (err) {
+        if (!isAbortError(err)) {
+          showToast(err instanceof Error ? err.message : "加载积分流水失败");
+        }
+      } finally {
+        if (!signal?.aborted) setCreditsLoading(false);
+      }
+    },
+    [user, creditPage, creditPageSize, creditBizType, creditDirection, showToast]
+  );
+
+  // 按需加载非激活 Tab 数据，减少首屏并发请求数，兼容 React StrictMode 双挂载
+  useEffect(() => {
+    if (!user) return;
+    const ctrl = new AbortController();
+    if (tab === "favorites" && !loadedTabsRef.current.favorites) {
+      apiFetch<{ items: TemplateRecord[] }>("/me/favorites", {
+        signal: ctrl.signal,
+      })
+        .then((res) => {
+          if (ctrl.signal.aborted) return;
+          loadedTabsRef.current.favorites = true;
+          setFavItems(res.items);
+        })
+        .catch(() => {});
+    } else if (tab === "drafts" && !loadedTabsRef.current.drafts) {
+      apiFetch<RemixDraftRecord[]>("/me/drafts", { signal: ctrl.signal })
+        .then((res) => {
+          if (ctrl.signal.aborted) return;
+          loadedTabsRef.current.drafts = true;
+          setDrafts(res);
+        })
+        .catch(() => {});
+    } else if (tab === "membership" || tab === "checkin") {
+      void loadMembershipOverview();
     }
-    setWorksLoading(true);
-    try {
-      const params = new URLSearchParams({
-        page: String(worksPage),
-        page_size: String(worksPageSize),
-        status: worksStatus,
-        include_spec: "true",
-      });
-      if (worksTemplate !== "all") {
-        params.set("template_id", worksTemplate);
-      }
-      if (worksQuery) {
-        params.set("q", worksQuery);
-      }
-      const res = await apiFetch<WorkbenchJobListResponse>(
-        `/workbench/jobs?${params.toString()}`
-      );
-      setWorks(res.items);
-      setWorksTotal(res.total);
-      setWorksTotalPages(res.total_pages);
-      if (res.page !== worksPage) {
-        setWorksPage(res.page);
-      }
-    } catch {
-      // 忽略异常
-    } finally {
-      setWorksLoading(false);
-    }
-  }, [user, worksPage, worksPageSize, worksStatus, worksTemplate, worksQuery]);
+    return () => ctrl.abort();
+  }, [user, tab, loadMembershipOverview]);
 
   useEffect(() => {
-    void loadWorks();
+    if (!user || tab !== "credits") return;
+    const ctrl = new AbortController();
+    void loadCreditLogs(ctrl.signal);
+    return () => ctrl.abort();
+  }, [user, tab, loadCreditLogs]);
+
+  const loadWorks = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!user) {
+        setWorks([]);
+        setWorksTotal(0);
+        setWorksTotalPages(1);
+        return;
+      }
+      setWorksLoading(true);
+      try {
+        const params = new URLSearchParams({
+          page: String(worksPage),
+          page_size: String(worksPageSize),
+          status: worksStatus,
+          include_spec: "true",
+        });
+        if (worksTemplate !== "all") {
+          params.set("template_id", worksTemplate);
+        }
+        if (worksQuery) {
+          params.set("q", worksQuery);
+        }
+        const res = await apiFetch<WorkbenchJobListResponse>(
+          `/workbench/jobs?${params.toString()}`,
+          { signal }
+        );
+        setWorks(res.items);
+        setWorksTotal(res.total);
+        setWorksTotalPages(res.total_pages);
+        if (res.page !== worksPage) {
+          setWorksPage(res.page);
+        }
+      } catch (err) {
+        if (isAbortError(err)) return;
+      } finally {
+        setWorksLoading(false);
+      }
+    },
+    [user, worksPage, worksPageSize, worksStatus, worksTemplate, worksQuery]
+  );
+
+  useEffect(() => {
+    const ctrl = new AbortController();
+    void loadWorks(ctrl.signal);
+    return () => ctrl.abort();
   }, [loadWorks]);
 
   async function removeFav(slug: string) {
@@ -236,39 +386,61 @@ export default function MePage() {
               <h1 className="text-lg font-extrabold">{user.username}</h1>
               <span
                 className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-mono text-[11px] font-semibold ${
-                  user.membership_tier === "svip"
-                    ? "bg-[var(--mc-ink)] text-[var(--mc-surface)]"
-                    : "bg-[var(--mc-surface-muted)] text-[var(--mc-ink-muted)]"
+                  TIER_META[user.membership_tier]?.badgeClass ??
+                  "bg-[var(--mc-surface-muted)] text-[var(--mc-ink-muted)]"
                 }`}
               >
                 <Crown className="h-3 w-3 text-amber-400" />
-                {user.membership_tier === "svip" ? "SVIP" : "Free"}
+                {getTierLabel(user.membership_tier)}
               </span>
               <span className="inline-flex items-center gap-1 rounded-full bg-[var(--mc-surface-muted)] px-2.5 py-0.5 font-mono text-[11px] font-bold tabular-nums">
                 <Coins className="h-3 w-3 text-amber-500" />
                 {user.credits}
               </span>
             </div>
-            <div className="mt-0.5 font-mono text-[11px] text-[var(--mc-ink-muted)]">
-              {user.email}
+            <div className="mt-0.5 flex flex-wrap items-center gap-2 font-mono text-[11px] text-[var(--mc-ink-muted)]">
+              <span>{user.email}</span>
+              <span>·</span>
+              <span>
+                {formatMembershipExpiry(
+                  user.membership_tier,
+                  user.membership_expires_at
+                )}
+              </span>
             </div>
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={logout}
-          className="cursor-pointer rounded-full border border-[var(--mc-border)] px-4 py-1.5 text-xs font-medium text-[var(--mc-ink-muted)] hover:text-[var(--mc-ink)]"
-        >
-          退出
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setTab("checkin")}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[var(--mc-ink)] px-3.5 py-1.5 text-xs font-semibold text-[var(--mc-surface)] transition hover:opacity-90"
+          >
+            <CalendarCheck2 className="h-3.5 w-3.5 text-amber-400" />
+            每日签到
+          </button>
+          <button
+            type="button"
+            onClick={logout}
+            className="cursor-pointer rounded-full border border-[var(--mc-border)] px-4 py-1.5 text-xs font-medium text-[var(--mc-ink-muted)] hover:text-[var(--mc-ink)]"
+          >
+            退出
+          </button>
+        </div>
       </section>
 
       {/* Tabs */}
       <div className="mt-6 flex flex-wrap gap-2">
         {[
           { id: "works", label: `作品 ${worksTotal}`, icon: Film },
-          { id: "credits", label: `积分 ${creditLogs.length}`, icon: Coins },
+          { id: "checkin", label: "每日签到", icon: CalendarCheck2 },
+          { id: "membership", label: "会员与兑换", icon: Crown },
+          {
+            id: "credits",
+            label: creditTotal > 0 ? `积分账本 ${creditTotal}` : "积分账本",
+            icon: Coins,
+          },
           { id: "favorites", label: `收藏 ${favItems.length}`, icon: Heart },
           { id: "drafts", label: `草稿 ${drafts.length}`, icon: Bookmark },
           { id: "profile", label: "权限", icon: Shield },
@@ -325,22 +497,22 @@ export default function MePage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <select
+              <ThemedSelect
                 value={worksTemplate}
-                onChange={(e) => {
-                  setWorksTemplate(e.target.value);
+                onChange={(v) => {
+                  setWorksTemplate(v);
                   setWorksPage(1);
                 }}
-                aria-label="按模板筛选"
-                className="cursor-pointer rounded-full border border-[var(--mc-border)] bg-[var(--mc-surface)] px-3 py-1.5 text-xs text-[var(--mc-ink)] focus:outline-none"
-              >
-                <option value="all">全部模板</option>
-                {templates.map((tpl) => (
-                  <option key={tpl.id} value={tpl.id}>
-                    {tpl.name}
-                  </option>
-                ))}
-              </select>
+                ariaLabel="按模板筛选"
+                size="sm"
+                options={[
+                  { value: "all", label: "全部模板" },
+                  ...templates.map((tpl) => ({
+                    value: tpl.id,
+                    label: tpl.name,
+                  })),
+                ]}
+              />
 
               <div className="relative">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--mc-ink-muted)]" />
@@ -532,44 +704,177 @@ export default function MePage() {
         </section>
       )}
 
-      {/* 积分流水 */}
+      {/* 每日签到（Redis Bitmap 月历 + 连签里程碑 + 本月补签） */}
+      {tab === "checkin" && (
+        <div className="mt-5 space-y-5">
+          <CheckinCalendarCard
+            initialCalendar={membershipOverview?.checkin ?? null}
+            onNotify={showToast}
+            onChanged={async () => {
+              await refreshMe();
+              await loadMembershipOverview();
+            }}
+          />
+        </div>
+      )}
+
+      {/* 会员与卡密兑换中心 */}
+      {tab === "membership" && (
+        <div className="mt-5">
+          <MembershipCenterPanel
+            overview={membershipOverview}
+            onNotify={showToast}
+            onRefresh={async () => {
+              await refreshMe();
+              await loadMembershipOverview();
+            }}
+          />
+        </div>
+      )}
+
+      {/* 积分账本（统计 + 分类筛选 + 服务端分页） */}
       {tab === "credits" && (
-        <section className="mc-card mt-5 overflow-hidden rounded-[22px]">
-          {creditLogs.length === 0 ? (
-            <div className="py-12 text-center text-xs text-[var(--mc-ink-muted)]">
-              暂无流水
+        <section className="mt-5 space-y-4">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div className="mc-card rounded-2xl p-4">
+              <div className="text-[11px] text-[var(--mc-ink-muted)]">当前可用余额</div>
+              <div className="mt-1 font-mono text-xl font-black tabular-nums">
+                {user.credits}
+              </div>
             </div>
-          ) : (
-            <div className="divide-y divide-[var(--mc-border)]/70 text-xs">
-              {creditLogs.map((lg) => (
-                <div
-                  key={lg.id}
-                  className="flex items-center justify-between gap-2 px-5 py-3.5"
-                >
-                  <div>
-                    <div className="font-semibold">{lg.reason}</div>
-                    <div className="mt-0.5 font-mono text-[10px] text-[var(--mc-ink-muted)]">
-                      {new Date(lg.created_at).toLocaleString("zh-CN", {
-                        hour12: false,
-                      })}
+            <div className="mc-card rounded-2xl p-4">
+              <div className="text-[11px] text-[var(--mc-ink-muted)]">累计获得积分</div>
+              <div className="mt-1 font-mono text-xl font-black text-emerald-600 tabular-nums">
+                +{creditSummary.total_earned}
+              </div>
+            </div>
+            <div className="mc-card rounded-2xl p-4">
+              <div className="text-[11px] text-[var(--mc-ink-muted)]">累计消耗积分</div>
+              <div className="mt-1 font-mono text-xl font-black text-rose-600 tabular-nums">
+                -{creditSummary.total_spent}
+              </div>
+            </div>
+            <div className="mc-card rounded-2xl p-4">
+              <div className="text-[11px] text-[var(--mc-ink-muted)]">本月净收支</div>
+              <div className="mt-1 font-mono text-sm font-bold tabular-nums">
+                <span className="text-emerald-600">+{creditSummary.month_earned}</span>
+                <span className="mx-1 text-[var(--mc-ink-muted)]">/</span>
+                <span className="text-rose-600">-{creditSummary.month_spent}</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="mc-card overflow-hidden rounded-[22px]">
+            <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--mc-border)]/70 p-4">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    { id: "all", label: "全部" },
+                    { id: "in", label: "仅收入" },
+                    { id: "out", label: "仅支出" },
+                  ] as const
+                ).map((d) => (
+                  <button
+                    key={d.id}
+                    type="button"
+                    onClick={() => {
+                      setCreditDirection(d.id);
+                      setCreditPage(1);
+                    }}
+                    className={`cursor-pointer rounded-full px-3 py-1 text-xs font-semibold transition ${
+                      creditDirection === d.id
+                        ? "bg-[var(--mc-ink)] text-[var(--mc-surface)]"
+                        : "bg-[var(--mc-surface-muted)] text-[var(--mc-ink-muted)] hover:text-[var(--mc-ink)]"
+                    }`}
+                  >
+                    {d.label}
+                  </button>
+                ))}
+              </div>
+
+              <ThemedSelect
+                value={creditBizType}
+                onChange={(v) => {
+                  setCreditBizType(v);
+                  setCreditPage(1);
+                }}
+                ariaLabel="业务类型筛选"
+                size="sm"
+                options={[
+                  { value: "all", label: "全部类型" },
+                  { value: "daily_checkin", label: "每日签到" },
+                  { value: "streak_bonus", label: "连签奖励" },
+                  { value: "makeup_checkin", label: "补签" },
+                  { value: "redeem_code", label: "卡密兑换" },
+                  { value: "plan_purchase", label: "套餐到账" },
+                  { value: "workbench_consume", label: "创作消耗" },
+                  { value: "workbench_refund", label: "失败退还" },
+                  { value: "register_bonus", label: "注册赠送" },
+                  { value: "admin_adjust", label: "后台调整" },
+                ]}
+              />
+            </div>
+
+            {creditsLoading && creditLogs.length === 0 ? (
+              <div className="flex items-center justify-center py-12 text-xs text-[var(--mc-ink-muted)]">
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                加载流水中…
+              </div>
+            ) : creditLogs.length === 0 ? (
+              <div className="py-12 text-center text-xs text-[var(--mc-ink-muted)]">
+                暂无符合条件的积分流水
+              </div>
+            ) : (
+              <div className="divide-y divide-[var(--mc-border)]/70 text-xs">
+                {creditLogs.map((lg) => (
+                  <div
+                    key={lg.id}
+                    className="flex items-center justify-between gap-2 px-5 py-3.5"
+                  >
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="rounded-full bg-[var(--mc-surface-muted)] px-2 py-0.5 text-[10px] font-semibold text-[var(--mc-ink-muted)]">
+                          {CREDIT_BIZ_TYPE_LABELS[lg.biz_type ?? "system"] ?? "系统流水"}
+                        </span>
+                        <span className="font-semibold">{lg.reason}</span>
+                      </div>
+                      <div className="mt-1 font-mono text-[10px] text-[var(--mc-ink-muted)]">
+                        {new Date(lg.created_at).toLocaleString("zh-CN", {
+                          hour12: false,
+                        })}
+                        {" · "}操作人 {lg.operator}
+                      </div>
+                    </div>
+                    <div className="text-right font-mono tabular-nums">
+                      <div
+                        className={`text-sm font-bold ${
+                          lg.delta >= 0 ? "text-emerald-600" : "text-rose-600"
+                        }`}
+                      >
+                        {lg.delta > 0 ? `+${lg.delta}` : lg.delta}
+                      </div>
+                      <div className="text-[10px] text-[var(--mc-ink-muted)]">
+                        余额 {lg.balance_after}
+                      </div>
                     </div>
                   </div>
-                  <div className="text-right font-mono tabular-nums">
-                    <div
-                      className={`text-sm font-bold ${
-                        lg.delta >= 0 ? "text-emerald-600" : "text-rose-600"
-                      }`}
-                    >
-                      {lg.delta > 0 ? `+${lg.delta}` : lg.delta}
-                    </div>
-                    <div className="text-[10px] text-[var(--mc-ink-muted)]">
-                      余额 {lg.balance_after}
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
+                ))}
+              </div>
+            )}
+
+            <AdminPagination
+              page={creditPage}
+              pageSize={creditPageSize}
+              total={creditTotal}
+              totalPages={creditTotalPages}
+              pageSizeOptions={[10, 15, 30]}
+              onPageChange={setCreditPage}
+              onPageSizeChange={(n) => {
+                setCreditPageSize(n);
+                setCreditPage(1);
+              }}
+            />
+          </div>
         </section>
       )}
 
@@ -683,19 +988,21 @@ export default function MePage() {
         </section>
       )}
 
-      {/* 作品预览与局部改字弹窗 */}
-      <WorkbenchJobModal
-        jobId={viewingWork?.id ?? null}
-        initialJob={viewingWork}
-        onClose={() => setViewingWork(null)}
-        onSaved={(updated) => {
-          setWorks((prev) =>
-            prev.map((j) => (j.id === updated.id ? updated : j))
-          );
-          setViewingWork(updated);
-        }}
-        onToast={showToast}
-      />
+      {/* 作品预览与局部改字弹窗（按需动态挂载） */}
+      {viewingWork && (
+        <WorkbenchJobModal
+          jobId={viewingWork.id}
+          initialJob={viewingWork}
+          onClose={() => setViewingWork(null)}
+          onSaved={(updated) => {
+            setWorks((prev) =>
+              prev.map((j) => (j.id === updated.id ? updated : j))
+            );
+            setViewingWork(updated);
+          }}
+          onToast={showToast}
+        />
+      )}
     </main>
   );
 }

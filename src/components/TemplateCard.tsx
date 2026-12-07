@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   Copy,
@@ -33,6 +33,36 @@ const FRAMEWORK_SHORT: Record<TemplateRecord["framework"], string> = {
   "web-animation": "Web Motion",
 };
 
+// 全局共享单实例 IntersectionObserver，避免每张卡片独立创建 observer
+const ioCallbacks = new WeakMap<Element, (visible: boolean) => void>();
+let sharedCardObserver: IntersectionObserver | null = null;
+
+function observeCardVisibility(
+  el: Element,
+  cb: (visible: boolean) => void
+): () => void {
+  if (typeof IntersectionObserver === "undefined") {
+    cb(true);
+    return () => {};
+  }
+  if (!sharedCardObserver) {
+    sharedCardObserver = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          ioCallbacks.get(entry.target)?.(entry.isIntersecting);
+        }
+      },
+      { rootMargin: "200px" }
+    );
+  }
+  ioCallbacks.set(el, cb);
+  sharedCardObserver.observe(el);
+  return () => {
+    ioCallbacks.delete(el);
+    sharedCardObserver?.unobserve(el);
+  };
+}
+
 function renderHighlightedText(text: string, query?: string) {
   const q = query?.trim();
   if (!q) return text;
@@ -62,10 +92,15 @@ function MinimalFallbackStage({
 }) {
   const mode = variant % 4;
   if (mode === 0) {
-    // 深黑微光画布
+    // 深黑微光画布（radial-gradient 替代 blur-2xl 降低合成开销）
     return (
-      <div className="relative flex h-full w-full items-center justify-center overflow-hidden bg-[#0E1015]">
-        <div className="pointer-events-none absolute -left-8 -top-8 h-28 w-28 rounded-full bg-[#3B82F6]/35 blur-2xl" />
+      <div
+        className="relative flex h-full w-full items-center justify-center overflow-hidden bg-[#0E1015]"
+        style={{
+          backgroundImage:
+            "radial-gradient(circle at 12% 12%, rgba(59,130,246,0.32), transparent 55%)",
+        }}
+      >
         <span className="relative z-10 font-mono text-sm font-bold tracking-wider text-emerald-300">
           {FRAMEWORK_SHORT[template.framework]}
         </span>
@@ -107,7 +142,7 @@ function MinimalFallbackStage({
   );
 }
 
-export function TemplateCard({
+export const TemplateCard = memo(function TemplateCard({
   template,
   indexNumber = 1,
   highlightQuery,
@@ -118,27 +153,17 @@ export function TemplateCard({
 }: TemplateCardProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [inView, setInView] = useState(false);
+  const [hovered, setHovered] = useState(false);
   const cardRef = useRef<HTMLElement>(null);
-  const videoRef = useRef<HTMLVideoElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const el = cardRef.current;
-    if (!el || typeof IntersectionObserver === "undefined") {
-      setInView(true);
-      return;
-    }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setInView(true);
-          observer.disconnect();
-        }
-      },
-      { rootMargin: "200px" }
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
+    if (!el) return;
+    return observeCardVisibility(el, (visible) => {
+      setInView(visible);
+      if (!visible) setHovered(false);
+    });
   }, []);
 
   useEffect(() => {
@@ -176,16 +201,8 @@ export function TemplateCard({
     <article
       ref={cardRef}
       className="mc-card mc-card-hover group relative rounded-[22px] p-3"
-      onMouseEnter={() => {
-        if (videoRef.current) {
-          void videoRef.current.play().catch(() => {});
-        }
-      }}
-      onMouseLeave={() => {
-        if (videoRef.current) {
-          videoRef.current.pause();
-        }
-      }}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
     >
       {/* 纯净 16:10 预览舞台 */}
       <div className="relative aspect-[16/10] w-full overflow-hidden rounded-[16px] bg-[#0F1115]">
@@ -196,18 +213,18 @@ export function TemplateCard({
           className="block h-full w-full cursor-pointer text-left focus:outline-none"
         >
           {hasVisualMedia && template.media.kind === "video" ? (
-            inView ? (
+            inView && hovered ? (
               <video
-                ref={videoRef}
                 src={mediaSrc}
+                autoPlay
                 muted
                 loop
                 playsInline
-                preload="metadata"
+                preload="none"
                 className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]"
               />
             ) : (
-              <div className="h-full w-full bg-[#0F1115]" />
+              <MinimalFallbackStage template={template} variant={indexNumber} />
             )
           ) : hasVisualMedia &&
             (template.media.kind === "gif" ||
@@ -217,6 +234,7 @@ export function TemplateCard({
               src={mediaSrc}
               alt={template.title}
               loading="lazy"
+              decoding="async"
               className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]"
             />
           ) : (
@@ -230,7 +248,7 @@ export function TemplateCard({
           </div>
         </button>
 
-        {/* 右上角：仅在 Hover 或已收藏时柔和出现 */}
+        {/* 右上角：仅在 Hover 或已收藏时柔和出现（去 backdrop-blur-sm 减少 2N GPU 模糊层） */}
         <div className="absolute right-2 top-2 z-20 flex items-center gap-1">
           {onToggleFavorite && (
             <button
@@ -240,10 +258,10 @@ export function TemplateCard({
                 onToggleFavorite(template.slug);
               }}
               aria-label={isFavorite ? "取消收藏" : "收藏"}
-              className={`flex h-7 w-7 cursor-pointer items-center justify-center rounded-full backdrop-blur-sm transition ${
+              className={`flex h-7 w-7 cursor-pointer items-center justify-center rounded-full transition ${
                 isFavorite
                   ? "bg-rose-500 text-white opacity-100"
-                  : "bg-black/45 text-white opacity-0 hover:bg-black/75 group-hover:opacity-100 focus-visible:opacity-100"
+                  : "bg-black/60 text-white opacity-0 hover:bg-black/80 group-hover:opacity-100 focus-visible:opacity-100"
               }`}
             >
               <Heart
@@ -261,7 +279,7 @@ export function TemplateCard({
               }}
               aria-label="更多"
               aria-expanded={menuOpen}
-              className={`flex h-7 w-7 cursor-pointer items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-sm transition hover:bg-black/75 focus-visible:opacity-100 ${
+              className={`flex h-7 w-7 cursor-pointer items-center justify-center rounded-full bg-black/60 text-white transition hover:bg-black/80 focus-visible:opacity-100 ${
                 menuOpen ? "opacity-100" : "opacity-0 group-hover:opacity-100"
               }`}
             >
@@ -350,4 +368,4 @@ export function TemplateCard({
       </div>
     </article>
   );
-}
+});
