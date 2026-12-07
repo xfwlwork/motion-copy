@@ -1,12 +1,16 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, Loader2, Play } from "lucide-react";
-import type { WorkbenchSceneSpec } from "@/types/template";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { AlertCircle, Loader2, Play, Sparkles } from "lucide-react";
+import {
+  isDirectorFilmSpec,
+  type AnyWorkbenchSpec,
+  type WorkbenchSceneSpec,
+} from "@/types/template";
 import { drawMotionFrame } from "@/lib/motion-canvas-renderer";
 
 interface WorkbenchThumbPreviewProps {
-  spec: WorkbenchSceneSpec | null;
+  spec: AnyWorkbenchSpec | null;
   status: string;
   accentColor?: string | null;
   progressPercent?: number;
@@ -21,12 +25,11 @@ const MAX_THUMB_EDGE = 480;
 const HOVER_FPS_INTERVAL_MS = 1000 / 24;
 
 /**
- * 零 CDN 成本的作品缩略图预览舞台：
+ * 零 CDN 成本的作品缩略图预览舞台（React.memo 隔离父级重渲染）：
  * - 默认静止态：低分辨率 Canvas 一次性渲染 t=0.75s 黄金首帧（画完即停，0 CPU 占用）
- * - 鼠标悬停态：以 24fps 轻量实时播放该作品的真实动效预览，移开恢复首帧
- * - 兼容 16:9 / 9:16 / 1:1 全画幅居中展示，并预留 posterUrl / previewVideoUrl 扩展入口
+ * - 鼠标悬停态：以 24fps 轻量实时播放该作品的真实动效预览，切后台/移开自动停止
  */
-export function WorkbenchThumbPreview({
+export const WorkbenchThumbPreview = memo(function WorkbenchThumbPreview({
   spec,
   status,
   accentColor,
@@ -44,23 +47,27 @@ export function WorkbenchThumbPreview({
 
   const isWorking = status === "queued" || status === "processing";
   const isFailed = status === "failed";
-  const canRenderCanvas = status === "completed" && Boolean(spec) && !posterUrl;
+  const directorSpec = isDirectorFilmSpec(spec) ? spec : null;
+  const legacySpec: WorkbenchSceneSpec | null =
+    spec && !isDirectorFilmSpec(spec) ? spec : null;
+  const canRenderCanvas =
+    status === "completed" && Boolean(legacySpec) && !posterUrl;
 
   // 计算缩略画布物理尺寸（最长边 <= 480px，大幅降低显存与绘制开销）
   const { thumbW, thumbH, posterTime, totalDur } = useMemo(() => {
     const logicW = spec?.width || 1280;
     const logicH = spec?.height || 720;
     const scale = Math.min(1, MAX_THUMB_EDGE / Math.max(logicW, logicH));
-    const firstDur = spec?.scenes?.[0]?.durationSec ?? 2.6;
+    const firstDur = legacySpec?.scenes?.[0]?.durationSec ?? 2.6;
     return {
       thumbW: Math.max(64, Math.round(logicW * scale)),
       thumbH: Math.max(64, Math.round(logicH * scale)),
       posterTime: Math.min(0.85, Math.max(0.45, firstDur * 0.36)),
       totalDur: Math.max(1, spec?.totalDurationSec || 6),
     };
-  }, [spec]);
+  }, [spec, legacySpec]);
 
-  // 视口懒绘制：滚进视口 120px 内才初始化绘制
+  // 视口懒绘制：滚出视口时同步取消悬停态
   useEffect(() => {
     const el = containerRef.current;
     if (!el || typeof IntersectionObserver === "undefined") {
@@ -69,9 +76,12 @@ export function WorkbenchThumbPreview({
     }
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
+        const entry = entries[0];
+        if (!entry) return;
+        if (entry.isIntersecting) {
           setInView(true);
-          observer.disconnect();
+        } else {
+          setHovered(false);
         }
       },
       { rootMargin: "120px" }
@@ -80,9 +90,19 @@ export function WorkbenchThumbPreview({
     return () => observer.disconnect();
   }, []);
 
+  // 切后台自动取消悬停播放
+  useEffect(() => {
+    if (!hovered) return;
+    const onVisibility = () => {
+      if (document.hidden) setHovered(false);
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [hovered]);
+
   // 异步加载可选参考图
   useEffect(() => {
-    if (!inView || !spec?.referenceImageUrl) {
+    if (!inView || !legacySpec?.referenceImageUrl) {
       refImgRef.current = null;
       return;
     }
@@ -99,20 +119,20 @@ export function WorkbenchThumbPreview({
       refImgRef.current = null;
       setRefImgVersion((v) => v + 1);
     };
-    img.src = spec.referenceImageUrl;
+    img.src = legacySpec.referenceImageUrl;
     return () => {
       cancelled = true;
     };
-  }, [inView, spec?.referenceImageUrl]);
+  }, [inView, legacySpec?.referenceImageUrl]);
 
   // 默认静止态一次性绘制黄金首帧；悬停时以 24fps 轻量播放真实动效
   useEffect(() => {
-    if (!inView || !canRenderCanvas || !spec) return;
+    if (!inView || !canRenderCanvas || !legacySpec) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
 
     if (!hovered) {
-      drawMotionFrame(canvas, spec, posterTime, {
+      drawMotionFrame(canvas, legacySpec, posterTime, {
         refImg: refImgRef.current,
         showProgressBar: false,
         showWatermark: false,
@@ -125,7 +145,7 @@ export function WorkbenchThumbPreview({
     let lastTs = performance.now();
     let lastPaintTs = 0;
 
-    drawMotionFrame(canvas, spec, 0, {
+    drawMotionFrame(canvas, legacySpec, 0, {
       refImg: refImgRef.current,
       showProgressBar: true,
       showWatermark: false,
@@ -139,7 +159,7 @@ export function WorkbenchThumbPreview({
 
       if (now - lastPaintTs >= HOVER_FPS_INTERVAL_MS) {
         lastPaintTs = now;
-        drawMotionFrame(canvas, spec, t, {
+        drawMotionFrame(canvas, legacySpec, t, {
           refImg: refImgRef.current,
           showProgressBar: true,
           showWatermark: false,
@@ -150,10 +170,17 @@ export function WorkbenchThumbPreview({
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [inView, canRenderCanvas, spec, hovered, posterTime, totalDur, refImgVersion]);
+  }, [inView, canRenderCanvas, legacySpec, hovered, posterTime, totalDur, refImgVersion]);
 
-  const accent = spec?.accentColor || accentColor || "#2563EB";
-  const isLightStage = spec?.templateId === "popup-quote";
+  const accent =
+    legacySpec?.accentColor ||
+    directorSpec?.brandKitSnapshot?.accent ||
+    accentColor ||
+    "#2563EB";
+  const isLightStage =
+    legacySpec?.templateId === "popup-quote" ||
+    directorSpec?.motionStyleId === "paper-stopmotion" ||
+    directorSpec?.motionStyleId === "3d-popup-stage";
   const clickable = Boolean(onClick && status === "completed" && spec);
 
   return (
@@ -208,16 +235,49 @@ export function WorkbenchThumbPreview({
           playsInline
           className="relative z-10 max-h-full max-w-full object-contain"
         />
-      ) : canRenderCanvas && spec ? (
+      ) : directorSpec && status === "completed" ? (
+        /* 2b. V2.0 AI 导演模式作品卡片封面（点击进入隔离沙箱播放与局部重绘） */
+        <div
+          className={`relative z-10 flex h-full w-full flex-col justify-between p-4 ${
+            isLightStage ? "text-zinc-900" : "text-white"
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span
+              className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-mono text-[10px] font-bold"
+              style={{
+                backgroundColor: isLightStage ? "#18181B" : "rgba(255,255,255,0.12)",
+                color: "#FFFFFF",
+              }}
+            >
+              <Sparkles className="h-2.5 w-2.5" style={{ color: accent }} />
+              AI 导演 · {directorSpec.shots.length} 镜
+            </span>
+            <span className="font-mono text-[10px] opacity-70">
+              {directorSpec.motionStyleName}
+            </span>
+          </div>
+          <div className="my-auto py-1">
+            <p className="line-clamp-2 text-sm font-extrabold leading-snug tracking-tight">
+              {directorSpec.globalTitle}
+            </p>
+            <div
+              className="mt-2 h-1 w-12 rounded-full"
+              style={{ backgroundColor: accent }}
+            />
+          </div>
+          <div className="h-3" />
+        </div>
+      ) : canRenderCanvas && legacySpec ? (
         /* 2. 零 CDN 成本低分辨率 Canvas 首帧 + Hover 实时预览 */
         <canvas
           ref={canvasRef}
           width={thumbW}
           height={thumbH}
           className={
-            spec.aspectRatio === "9:16"
+            legacySpec.aspectRatio === "9:16"
               ? "relative z-10 h-[92%] w-auto rounded-lg object-contain shadow-lg ring-1 ring-white/10"
-              : spec.aspectRatio === "1:1"
+              : legacySpec.aspectRatio === "1:1"
                 ? "relative z-10 h-[92%] w-auto rounded-lg object-contain shadow-md ring-1 ring-white/10"
                 : "relative z-10 h-full w-full object-cover"
           }
@@ -240,7 +300,7 @@ export function WorkbenchThumbPreview({
 
       {/* 左上角悬停实时预览状态角标 */}
       {canRenderCanvas && hovered && (
-        <span className="pointer-events-none absolute left-2.5 top-2.5 z-20 inline-flex items-center gap-1.5 rounded-full bg-black/70 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-white backdrop-blur-xs">
+        <span className="pointer-events-none absolute left-2.5 top-2.5 z-20 inline-flex items-center gap-1.5 rounded-full bg-black/75 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-white">
           <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
           预览中
         </span>
@@ -248,7 +308,7 @@ export function WorkbenchThumbPreview({
 
       {/* 右下角分辨率、画幅与时长胶囊 */}
       {spec && status === "completed" && (
-        <span className="pointer-events-none absolute bottom-2 right-2 z-20 rounded-full bg-black/65 px-2 py-0.5 font-mono text-[10px] font-medium text-white/95 tabular-nums backdrop-blur-xs">
+        <span className="pointer-events-none absolute bottom-2 right-2 z-20 rounded-full bg-black/75 px-2 py-0.5 font-mono text-[10px] font-medium text-white/95 tabular-nums">
           {spec.resolution ? `${spec.resolution} · ` : ""}
           {spec.aspectRatio} · {totalDur.toFixed(1)}s
         </span>
@@ -256,11 +316,11 @@ export function WorkbenchThumbPreview({
 
       {/* 悬停轻播放浮标 */}
       {clickable && !hovered && (
-        <span className="pointer-events-none absolute bottom-2 left-2 z-20 inline-flex items-center gap-1 rounded-full bg-black/60 px-2 py-0.5 text-[10px] font-medium text-white/90 opacity-90 backdrop-blur-xs transition group-hover/thumb:opacity-0">
+        <span className="pointer-events-none absolute bottom-2 left-2 z-20 inline-flex items-center gap-1 rounded-full bg-black/70 px-2 py-0.5 text-[10px] font-medium text-white/90 opacity-90 transition group-hover/thumb:opacity-0">
           <Play className="h-2.5 w-2.5 fill-current" />
           悬停预览
         </span>
       )}
     </div>
   );
-}
+});

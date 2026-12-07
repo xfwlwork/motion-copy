@@ -16,3 +16,4 @@
 | **V1.4** | 已完成 | 后台三大管理模块服务端分页查询表格（内容审核 / 用户 / 采集任务与规则）+ 在线动效模板 8 项深度缺陷修复与渲染升级 | [v1.4-admin-pagination-and-motion-fix.md](./v1.4-admin-pagination-and-motion-fix.md) (`db95c4a` ~ `7a5ac61`) |
 | **V1.5** | 已完成 | 后台新增「用户作品管理（`/admin/works`）」：多维筛选分页表格、60fps 在线 Canvas 预览、精选/屏蔽管控与防重退积分 | [v1.5-admin-user-works.md](./v1.5-admin-user-works.md) (`fda3faa`) |
 | **V1.6** | 已完成 | 零依赖纯前端 6 格式成片导出（MP4 / WebM / 自研 GIF89a 动图 / PNG 封面 / SRT 字幕 / JSON 分镜），含进度与取消控制 | [v1.6-multi-format-export.md](./v1.6-multi-format-export.md) |
+| **V2.0** | Phase 1 已完成 | 多线程 AI 动效导演引擎：融合 `OpenMotion` 风格基因（`Motion.md`）与品牌套件（Brand Kit）+ `OpenFilm` 纯 Web 单镜 `frame(t)` 隔离沙箱与 `overrides` 人机协同层 | [v2.0-director-engine-architecture.md](./v2.0-director-engine-architecture.md) |

@@ -11,6 +11,20 @@ from sqlalchemy.orm import Session
 from ..config import settings
 from ..database import SessionLocal
 from ..models import CreditLog, User, WorkbenchJob
+from .ai_config_service import (
+    DEFAULT_SCENE_STORYBOARD_PROMPT,
+    DEFAULT_SCRIPT_WRITER_PROMPT,
+    RuntimeLlmConfig,
+    get_effective_prompt,
+    resolve_runtime_llm_config,
+)
+from .credit_service import change_user_credits, normalize_tier
+from .director_engine import (
+    is_director_template_id,
+    parse_director_style_id,
+    run_director_job,
+)
+from .event_bus import job_event_bus
 from .llm_client import chat_json, is_llm_configured
 
 WORKBENCH_TEMPLATES: dict[str, dict[str, Any]] = {
@@ -107,21 +121,23 @@ SPEED_TIER_CONFIG: dict[str, dict[str, Any]] = {
         "credits": 5,
         "priority": 3,
         "requiresSvip": False,
+        "minMembershipTier": "free",
         "resolution": "支持 1080p",
         "stepDelay": 0.9,
         "badge": "标准通道",
-        "desc": "普通排队通道，免费用户每日轻松体验",
+        "desc": "普通排队通道，免费用户每日签到即可轻松体验",
     },
     "svip": {
         "id": "svip",
-        "label": "SVIP",
+        "label": "会员高优",
         "credits": 10,
         "priority": 2,
         "requiresSvip": True,
+        "minMembershipTier": "pro",
         "resolution": "1080p 无水印",
         "stepDelay": 0.5,
         "badge": "高优插队",
-        "desc": "SVIP 专享高优通道，支持 2 并发与去水印",
+        "desc": "Pro / SVIP 专享高优通道，支持 2 并发与去水印",
     },
     "turbo": {
         "id": "turbo",
@@ -129,6 +145,7 @@ SPEED_TIER_CONFIG: dict[str, dict[str, Any]] = {
         "credits": 20,
         "priority": 1,
         "requiresSvip": True,
+        "minMembershipTier": "svip",
         "resolution": "1080p 极速快道",
         "stepDelay": 0.25,
         "badge": "最高优快道",
@@ -224,11 +241,12 @@ def _utcnow() -> datetime:
 
 
 def max_concurrency_for_user(membership_tier: str, speed_tier: str) -> int:
-    if membership_tier != "svip":
-        return 1
-    if speed_tier == "turbo":
-        return 3
-    return 2
+    tier = normalize_tier(membership_tier)
+    if tier == "svip":
+        return 3 if speed_tier == "turbo" else 2
+    if tier == "pro":
+        return 2
+    return 1
 
 
 def adjust_user_credits(
@@ -239,20 +257,19 @@ def adjust_user_credits(
     reason: str,
     job_id: int | None = None,
     operator: str = "system",
+    biz_type: str = "admin_adjust",
+    idempotency_key: str | None = None,
 ) -> CreditLog:
-    new_balance = max(0, int(user.credits or 0) + int(delta))
-    user.credits = new_balance
-    log = CreditLog(
-        user_id=user.id,
-        delta=int(delta),
-        balance_after=new_balance,
+    return change_user_credits(
+        db,
+        user,
+        delta=delta,
+        biz_type=biz_type,
         reason=reason,
         job_id=job_id,
         operator=operator,
-        created_at=_utcnow(),
+        idempotency_key=idempotency_key,
     )
-    db.add(log)
-    return log
 
 
 def _smart_split_headline_subtitle(text: str) -> tuple[str, str]:
@@ -610,19 +627,23 @@ async def build_scene_spec_with_ai(
     speed_tier: str,
     resolution: str = "720p",
     target_duration: int | None = None,
+    runtime_llm: RuntimeLlmConfig | None = None,
+    system_prompt_override: str | None = None,
 ) -> dict[str, Any]:
-    """优先调用 OpenAI 兼容 LLM 进行智能拆镜与文案提炼，未配置或异常时自动降级到规则引擎。"""
-    fallback = build_scene_spec_from_script(
-        template_id=template_id,
-        script_text=script_text,
-        reference_image_url=reference_image_url,
-        accent_color=accent_color,
-        speed_tier=speed_tier,
-        resolution=resolution,
-        target_duration=target_duration,
-    )
-    if not is_llm_configured():
-        return fallback
+    """优先调用 OpenAI 兼容 LLM 进行智能拆镜与文案提炼，未配置或异常时才懒计算规则兜底分镜。"""
+    def _build_fallback() -> dict[str, Any]:
+        return build_scene_spec_from_script(
+            template_id=template_id,
+            script_text=script_text,
+            reference_image_url=reference_image_url,
+            accent_color=accent_color,
+            speed_tier=speed_tier,
+            resolution=resolution,
+            target_duration=target_duration,
+        )
+
+    if runtime_llm is None and not is_llm_configured():
+        return _build_fallback()
 
     tpl = WORKBENCH_TEMPLATES[template_id]
     max_scenes = 7 if (target_duration is not None and target_duration >= 25) else 5
@@ -633,18 +654,8 @@ async def build_scene_spec_with_ai(
         else "请根据文案节奏自然拆分 3~5 幕。"
     )
     guidance = TEMPLATE_AI_GUIDANCE.get(template_id, "拆成 3~4 幕高节奏动效分镜。")
-    system_prompt = (
-        "你是 MotionCopy 专业短视频动效分镜导演。请将用户的口播文案或 SRT 字幕提炼为可直接渲染的结构化分镜 JSON。\n"
-        f"{guidance}\n"
-        f"{duration_hint}\n"
-        "严格遵守：\n"
-        "1. 仅输出合法 JSON 对象，不要包含解释文字。\n"
-        "2. 忠于用户原意，精炼文字使其适合大字动态画面阅读，不要编造用户未提及的虚假具体数据。\n"
-        "3. 返回格式："
-        '{"globalTitle":"12字以内总标题","scenes":[{"kicker":"角标","headline":"主标题","subtitle":"副文案",'
-        '"durationSec":3.0,"metricValue":"核心数值","metricPercent":80,'
-        '"leftLabel":"BEFORE · 传统方式","leftText":"旧痛点","rightLabel":"AFTER · 推荐方案","rightText":"新亮点"}]}'
-    )
+    base_sys_prompt = (system_prompt_override or "").strip() or DEFAULT_SCENE_STORYBOARD_PROMPT
+    system_prompt = f"{base_sys_prompt}\n\n当前模板要求：\n{guidance}\n{duration_hint}"
     user_prompt = json.dumps(
         {
             "templateId": template_id,
@@ -657,20 +668,31 @@ async def build_scene_spec_with_ai(
         ensure_ascii=False,
     )
 
-    ai_data = await chat_json(
-        system_prompt=system_prompt,
-        user_prompt=user_prompt,
-        temperature=0.35,
-        max_tokens=1600,
-    )
+    chat_kwargs: dict[str, Any] = {
+        "system_prompt": system_prompt,
+        "user_prompt": user_prompt,
+        "temperature": 0.35,
+        "max_tokens": 1600,
+    }
+    if runtime_llm is not None:
+        chat_kwargs.update(
+            {
+                "base_url": runtime_llm.base_url,
+                "api_key": runtime_llm.api_key,
+                "model": runtime_llm.model_id,
+                "timeout": runtime_llm.timeout_seconds,
+            }
+        )
+
+    ai_data = await chat_json(**chat_kwargs)
     if not ai_data:
-        return fallback
+        return _build_fallback()
 
     normalized_scenes = _normalize_ai_scenes(
         ai_data.get("scenes"), template_id, max_scenes=max_scenes
     )
     if not normalized_scenes:
-        return fallback
+        return _build_fallback()
 
     total_dur = _apply_target_duration(normalized_scenes, target_duration)
     out_w, out_h = resolve_output_dimensions(
@@ -681,6 +703,7 @@ async def build_scene_spec_with_ai(
         or normalized_scenes[0]["headline"][:22]
     )
 
+    model_label = runtime_llm.name if runtime_llm is not None else settings.LLM_MODEL
     return {
         "version": 1,
         "templateId": template_id,
@@ -699,7 +722,8 @@ async def build_scene_spec_with_ai(
         "referenceImageUrl": reference_image_url,
         "globalTitle": global_title,
         "generatedBy": "llm",
-        "llmModel": settings.LLM_MODEL,
+        "llmModel": model_label,
+        "llmConfigId": runtime_llm.config_id if runtime_llm is not None else None,
         "scenes": normalized_scenes,
     }
 
@@ -709,6 +733,8 @@ async def generate_ai_script(
     topic: str,
     template_id: str | None = None,
     auto_recommend_template: bool = True,
+    runtime_llm: RuntimeLlmConfig | None = None,
+    system_prompt_override: str | None = None,
 ) -> dict[str, Any]:
     """根据一句主题或草稿，生成适配工作台模板的高节奏口播脚本并推荐最佳模板。"""
     clean_topic = topic.strip()
@@ -717,7 +743,7 @@ async def generate_ai_script(
     )
     fallback_tpl = WORKBENCH_TEMPLATES[valid_tpl_id]
 
-    if is_llm_configured():
+    if runtime_llm is not None or is_llm_configured():
         templates_brief = [
             {
                 "id": t["id"],
@@ -729,14 +755,7 @@ async def generate_ai_script(
             for t in WORKBENCH_TEMPLATES.values()
         ]
         system_prompt = (
-            "你是 MotionCopy 短视频口播编剧。根据用户输入的主题或初稿，创作一段 60~140 字、"
-            "包含 3~4 个完整短句（用中文句号、分号或换行分隔）、非常适合动效图文视频呈现的简体中文口播文案。\n"
-            "- 若适配 split-comparison，每句采用「传统/旧痛点……，而新方案……」的对比句式；\n"
-            "- 若适配 story-timeline，每句以「第一步：……；第二步：……」开头；\n"
-            "- 若适配 pixel-dialogue，每句以「角色A：……；角色B：……」双人对话呈现；\n"
-            "- 若适配 data-pulse，突出关键效率或比例表达；\n"
-            "严格输出 JSON："
-            '{"scriptText":"口播全文","recommendedTemplateId":"模板id","recommendedAccent":"#2563EB","reason":"20字以内推荐理由"}'
+            (system_prompt_override or "").strip() or DEFAULT_SCRIPT_WRITER_PROMPT
         )
         user_prompt = json.dumps(
             {
@@ -747,12 +766,22 @@ async def generate_ai_script(
             },
             ensure_ascii=False,
         )
-        ai_data = await chat_json(
-            system_prompt=system_prompt,
-            user_prompt=user_prompt,
-            temperature=0.65,
-            max_tokens=900,
-        )
+        chat_kwargs: dict[str, Any] = {
+            "system_prompt": system_prompt,
+            "user_prompt": user_prompt,
+            "temperature": 0.65,
+            "max_tokens": 900,
+        }
+        if runtime_llm is not None:
+            chat_kwargs.update(
+                {
+                    "base_url": runtime_llm.base_url,
+                    "api_key": runtime_llm.api_key,
+                    "model": runtime_llm.model_id,
+                    "timeout": runtime_llm.timeout_seconds,
+                }
+            )
+        ai_data = await chat_json(**chat_kwargs)
         if ai_data and isinstance(ai_data.get("scriptText"), str) and ai_data["scriptText"].strip():
             rec_id = str(ai_data.get("recommendedTemplateId") or "").strip()
             if not auto_recommend_template or rec_id not in WORKBENCH_TEMPLATES:
@@ -769,7 +798,7 @@ async def generate_ai_script(
                 "recommended_accent": rec_accent,
                 "reason": reason,
                 "generated_by": "llm",
-                "llm_model": settings.LLM_MODEL,
+                "llm_model": runtime_llm.name if runtime_llm is not None else settings.LLM_MODEL,
             }
 
     # 未配置 LLM 或请求异常时的本地确定性兜底
@@ -813,12 +842,12 @@ class WorkbenchEngine:
         self._queue: asyncio.PriorityQueue[tuple[int, int]] | None = None
         self._workers: list[asyncio.Task] = []
         self._stopping = False
-        self._worker_concurrency = 2
-        self._job_options: dict[int, tuple[str, int | None]] = {}
+        self._worker_concurrency = settings.WORKBENCH_WORKER_CONCURRENCY
 
     def start(self) -> None:
         self._stopping = False
         self._queue = asyncio.PriorityQueue()
+        self._worker_concurrency = settings.WORKBENCH_WORKER_CONCURRENCY
         # 将上次重启前处于 queued 的任务重新入队，processing 标失败并退分
         self._recover_stale_jobs()
         self._workers = [
@@ -860,27 +889,14 @@ class WorkbenchEngine:
         *,
         resolution: str = "720p",
         target_duration: int | None = None,
+        model_id: int | None = None,
+        membership_tier: str = "free",
     ) -> None:
+        del resolution, target_duration, model_id, membership_tier
         if self._queue is None:
             self._queue = asyncio.PriorityQueue()
-        self._job_options[job_id] = (resolution, target_duration)
         self._queue.put_nowait((priority, job_id))
-        self._refresh_queue_positions()
-
-    def _refresh_queue_positions(self) -> None:
-        db = SessionLocal()
-        try:
-            queued = (
-                db.query(WorkbenchJob)
-                .filter(WorkbenchJob.status == "queued")
-                .order_by(WorkbenchJob.priority.asc(), WorkbenchJob.id.asc())
-                .all()
-            )
-            for pos, job in enumerate(queued, start=1):
-                job.queue_position = pos
-            db.commit()
-        finally:
-            db.close()
+        job_event_bus.publish(f"wb:{job_id}")
 
     def _fail_and_refund(self, db: Session, job: WorkbenchJob, message: str) -> None:
         job.status = "failed"
@@ -898,8 +914,20 @@ class WorkbenchEngine:
                     reason=f"工作台任务 #{job.id} 失败自动退还积分",
                     job_id=job.id,
                     operator="system",
+                    biz_type="workbench_refund",
                 )
             job.credits_refunded = True
+
+    def _mark_job_failed_sync(self, job_id: int, err_text: str) -> None:
+        db = SessionLocal()
+        try:
+            job = db.query(WorkbenchJob).filter(WorkbenchJob.id == job_id).first()
+            if job and job.status != "completed":
+                self._fail_and_refund(db, job, f"制作异常：{err_text}")
+                db.commit()
+        finally:
+            db.close()
+        job_event_bus.publish(f"wb:{job_id}")
 
     async def _worker_loop(self, _worker_idx: int) -> None:
         assert self._queue is not None
@@ -910,81 +938,232 @@ class WorkbenchEngine:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                db = SessionLocal()
-                try:
-                    job = db.query(WorkbenchJob).filter(WorkbenchJob.id == job_id).first()
-                    if job and job.status != "completed":
-                        self._fail_and_refund(db, job, f"制作异常：{exc}")
-                        db.commit()
-                finally:
-                    db.close()
+                await asyncio.to_thread(self._mark_job_failed_sync, job_id, str(exc))
             finally:
                 self._queue.task_done()
-                self._refresh_queue_positions()
 
-    async def _process_job(self, job_id: int) -> None:
+    def _claim_job_sync(self, job_id: int) -> dict[str, Any] | None:
         db = SessionLocal()
         try:
             job = db.query(WorkbenchJob).filter(WorkbenchJob.id == job_id).first()
             if not job or job.status != "queued":
-                return
+                return None
 
             tier_cfg = SPEED_TIER_CONFIG.get(job.speed_tier, SPEED_TIER_CONFIG["fast"])
             delay = float(tier_cfg["stepDelay"])
-            use_ai = is_llm_configured()
+            resolution = job.resolution or "720p"
+            target_duration = job.target_duration
+            model_config_id = job.model_id
+            membership_tier = job.membership_tier or "free"
+
+            try:
+                runtime_llm = resolve_runtime_llm_config(
+                    db,
+                    model_config_id=model_config_id,
+                    membership_tier=membership_tier,
+                    enforce_tier=True,
+                )
+            except Exception:
+                runtime_llm = None
+            storyboard_prompt = get_effective_prompt(db, "scene_storyboard")
+            director_planner_prompt = get_effective_prompt(db, "director_planner")
+            director_coder_prompt = get_effective_prompt(db, "director_shot_coder")
+
+            # 读取导演任务预先写入的画幅配置（兼容零迁移 schema）
+            aspect_ratio = "16:9"
+            if job.scene_spec_json:
+                try:
+                    init_spec = json.loads(job.scene_spec_json)
+                    if isinstance(init_spec, dict) and init_spec.get("aspectRatio") in ("16:9", "9:16", "1:1"):
+                        aspect_ratio = str(init_spec["aspectRatio"])
+                except Exception:
+                    pass
 
             job.status = "processing"
             job.queue_position = 0
             job.started_at = _utcnow()
+            is_director = is_director_template_id(job.template_id)
             job.stage_label = (
-                "AI 正在理解口播语义并提炼高节奏分镜"
-                if use_ai
-                else "正在分析口播文案与语义断句"
+                "AI 总导演正在规划分镜蓝图与视觉 Token"
+                if is_director
+                else (
+                    f"AI（{runtime_llm.name}）正在理解口播语义并提炼分镜"
+                    if runtime_llm is not None
+                    else "正在分析口播文案与语义断句"
+                )
             )
-            job.progress_percent = 20
+            job.progress_percent = 12 if is_director else 20
             db.commit()
-            if not use_ai:
-                await asyncio.sleep(delay)
+            return {
+                "template_id": job.template_id,
+                "script_text": job.script_text,
+                "reference_image_url": job.reference_image_url,
+                "accent_color": job.accent_color,
+                "speed_tier": job.speed_tier,
+                "delay": delay,
+                "resolution": resolution,
+                "aspect_ratio": aspect_ratio,
+                "target_duration": target_duration,
+                "membership_tier": membership_tier,
+                "runtime_llm": runtime_llm,
+                "storyboard_prompt": storyboard_prompt,
+                "director_planner_prompt": director_planner_prompt,
+                "director_coder_prompt": director_coder_prompt,
+            }
+        finally:
+            db.close()
 
-            resolution, target_duration = self._job_options.pop(
-                job_id, ("720p", None)
+    def _update_stage_sync(
+        self, job_id: int, stage_label: str, progress_percent: int
+    ) -> None:
+        db = SessionLocal()
+        try:
+            db.query(WorkbenchJob).filter(WorkbenchJob.id == job_id).update(
+                {
+                    WorkbenchJob.stage_label: stage_label,
+                    WorkbenchJob.progress_percent: progress_percent,
+                },
+                synchronize_session=False,
             )
-            spec = await build_scene_spec_with_ai(
-                template_id=job.template_id,
-                script_text=job.script_text,
-                reference_image_url=job.reference_image_url,
-                accent_color=job.accent_color,
-                speed_tier=job.speed_tier,
-                resolution=resolution,
-                target_duration=target_duration,
-            )
-
-            job.stage_label = (
-                "AI 拆镜完成 · 正在匹配模板动效节奏"
-                if spec.get("generatedBy") == "llm"
-                else "正在匹配参考图色板与模板动效节奏"
-            )
-            job.progress_percent = 65
             db.commit()
-            await asyncio.sleep(delay * (0.45 if use_ai else 1.0))
+        finally:
+            db.close()
+        job_event_bus.publish(f"wb:{job_id}")
 
-            job.stage_label = "正在组装可编辑时间轴与实时预览画布"
-            job.progress_percent = 88
+    def _update_director_progress_sync(
+        self,
+        job_id: int,
+        spec: dict[str, Any],
+        stage_label: str,
+        progress_percent: int,
+    ) -> None:
+        db = SessionLocal()
+        try:
+            db.query(WorkbenchJob).filter(WorkbenchJob.id == job_id).update(
+                {
+                    WorkbenchJob.scene_spec_json: json.dumps(spec, ensure_ascii=False),
+                    WorkbenchJob.stage_label: stage_label,
+                    WorkbenchJob.progress_percent: progress_percent,
+                    WorkbenchJob.updated_at: _utcnow(),
+                },
+                synchronize_session=False,
+            )
             db.commit()
-            await asyncio.sleep(delay * (0.35 if use_ai else 0.8))
+        finally:
+            db.close()
+        job_event_bus.publish(f"wb:{job_id}")
 
+    def _complete_job_sync(self, job_id: int, spec: dict[str, Any]) -> None:
+        db = SessionLocal()
+        try:
+            job = db.query(WorkbenchJob).filter(WorkbenchJob.id == job_id).first()
+            if not job:
+                return
             job.scene_spec_json = json.dumps(spec, ensure_ascii=False)
             job.status = "completed"
-            job.stage_label = (
-                "AI 制作成功 · 可在线观看并局部修改文字"
-                if spec.get("generatedBy") == "llm"
-                else "制作成功 · 可在线观看并局部修改文字"
-            )
+            is_director = spec.get("engineMode") == "director"
+            if is_director:
+                shots = spec.get("shots") if isinstance(spec.get("shots"), list) else []
+                ready_n = sum(1 for s in shots if isinstance(s, dict) and s.get("status") == "ready")
+                job.stage_label = f"AI 导演制作完成（{ready_n}/{len(shots)} 镜就绪）· 可在线微调与局部重绘"
+            else:
+                job.stage_label = (
+                    "AI 制作成功 · 可在线观看并局部修改文字"
+                    if spec.get("generatedBy") == "llm"
+                    else "制作成功 · 可在线观看并局部修改文字"
+                )
             job.progress_percent = 100
             job.finished_at = _utcnow()
             db.commit()
         finally:
             db.close()
+        job_event_bus.publish(f"wb:{job_id}")
+
+    async def _process_job(self, job_id: int) -> None:
+        ctx = await asyncio.to_thread(self._claim_job_sync, job_id)
+        if ctx is None:
+            return
+        job_event_bus.publish(f"wb:{job_id}")
+
+        # V2.0 AI 导演多线程模式分流
+        if is_director_template_id(ctx["template_id"]):
+            style_id = parse_director_style_id(ctx["template_id"])
+            aspect_ratio = str(ctx.get("aspect_ratio") or "16:9")
+            out_w, out_h = resolve_output_dimensions(
+                aspect_ratio, ctx["resolution"], 1280, 720
+            )
+
+            async def _on_director_progress(
+                partial_spec: dict[str, Any], stage_label: str, pct: int
+            ) -> None:
+                await asyncio.to_thread(
+                    self._update_director_progress_sync,
+                    job_id,
+                    partial_spec,
+                    stage_label,
+                    pct,
+                )
+
+            director_spec = await run_director_job(
+                style_id=style_id,
+                script_text=ctx["script_text"],
+                accent_color=ctx["accent_color"],
+                aspect_ratio=aspect_ratio,
+                resolution=ctx["resolution"],
+                width=out_w,
+                height=out_h,
+                target_duration=ctx["target_duration"],
+                speed_tier=ctx["speed_tier"],
+                membership_tier=ctx["membership_tier"],
+                runtime_llm=ctx["runtime_llm"],
+                planner_prompt=ctx["director_planner_prompt"],
+                coder_prompt=ctx["director_coder_prompt"],
+                on_progress=_on_director_progress,
+            )
+            await asyncio.to_thread(self._complete_job_sync, job_id, director_spec)
+            return
+
+        delay = float(ctx["delay"])
+        runtime_llm = ctx["runtime_llm"]
+        use_ai = runtime_llm is not None
+
+        if not use_ai:
+            await asyncio.sleep(delay)
+
+        spec = await build_scene_spec_with_ai(
+            template_id=ctx["template_id"],
+            script_text=ctx["script_text"],
+            reference_image_url=ctx["reference_image_url"],
+            accent_color=ctx["accent_color"],
+            speed_tier=ctx["speed_tier"],
+            resolution=ctx["resolution"],
+            target_duration=ctx["target_duration"],
+            runtime_llm=runtime_llm,
+            system_prompt_override=ctx["storyboard_prompt"],
+        )
+
+        generated_by_llm = spec.get("generatedBy") == "llm"
+        await asyncio.to_thread(
+            self._update_stage_sync,
+            job_id,
+            "AI 拆镜完成 · 正在匹配模板动效节奏"
+            if generated_by_llm
+            else "正在匹配参考图色板与模板动效节奏",
+            65,
+        )
+        if not generated_by_llm:
+            await asyncio.sleep(delay)
+
+        await asyncio.to_thread(
+            self._update_stage_sync,
+            job_id,
+            "正在组装可编辑时间轴与实时预览画布",
+            88,
+        )
+        if not generated_by_llm:
+            await asyncio.sleep(delay * 0.8)
+
+        await asyncio.to_thread(self._complete_job_sync, job_id, spec)
 
 
 workbench_engine = WorkbenchEngine()

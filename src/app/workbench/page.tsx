@@ -1,12 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import {
   ArrowRight,
   CheckCircle2,
   Clock,
   Coins,
+  Cpu,
   Crown,
   ImagePlus,
   LayoutGrid,
@@ -22,23 +24,46 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import type {
-  SpeedTier,
-  VideoResolution,
-  WorkbenchAiScriptResponse,
-  WorkbenchDurationOption,
-  WorkbenchJobListResponse,
-  WorkbenchJobRecord,
-  WorkbenchResolutionOption,
-  WorkbenchTemplatePreset,
-  WorkbenchTierPreset,
+import {
+  isDirectorFilmSpec,
+  isDirectorTemplateId,
+  type DirectorAspectRatio,
+  type MotionStylePreset,
+  type SpeedTier,
+  type VideoResolution,
+  type WorkbenchAiScriptResponse,
+  type WorkbenchDurationOption,
+  type WorkbenchJobListResponse,
+  type WorkbenchJobRecord,
+  type WorkbenchModelOption,
+  type WorkbenchResolutionOption,
+  type WorkbenchTemplateId,
+  type WorkbenchTemplatePreset,
+  type WorkbenchTierPreset,
 } from "@/types/template";
-import { ApiError, apiFetch, getStoredToken } from "@/lib/api-client";
+import {
+  ApiError,
+  apiFetch,
+  cachedApiFetch,
+  getStoredToken,
+} from "@/lib/api-client";
+import { getTierLabel, TIER_META, tierSatisfies } from "@/lib/membership";
 import { useAuth } from "@/contexts/AuthContext";
 import { PresetStagePreview } from "@/components/PresetStagePreview";
-import { WorkbenchJobModal } from "@/components/WorkbenchJobModal";
+import { ThemedSelect } from "@/components/ThemedSelect";
 import { WorkbenchThumbPreview } from "@/components/WorkbenchThumbPreview";
-import { WorkbenchTemplatePickerModal } from "@/components/WorkbenchTemplatePickerModal";
+
+const WorkbenchJobModal = dynamic(
+  () => import("@/components/WorkbenchJobModal").then((m) => m.WorkbenchJobModal),
+  { ssr: false }
+);
+const WorkbenchTemplatePickerModal = dynamic(
+  () =>
+    import("@/components/WorkbenchTemplatePickerModal").then(
+      (m) => m.WorkbenchTemplatePickerModal
+    ),
+  { ssr: false }
+);
 import {
   formatElapsedDuration,
   formatFullDateTime,
@@ -80,18 +105,25 @@ const TIER_LABELS: Record<SpeedTier, string> = {
 export default function WorkbenchPage() {
   const { user, setLoginModalOpen, refreshMe } = useAuth();
 
+  const [engineMode, setEngineMode] = useState<"standard" | "director">("standard");
+  const [motionStyles, setMotionStyles] = useState<MotionStylePreset[]>([]);
+  const [motionStyleId, setMotionStyleId] = useState<string>("3d-cyber-city");
+  const [directorAspect, setDirectorAspect] = useState<DirectorAspectRatio>("16:9");
+
   const [templates, setTemplates] = useState<WorkbenchTemplatePreset[]>([]);
   const [tiers, setTiers] = useState<WorkbenchTierPreset[]>([]);
   const [resolutions, setResolutions] =
     useState<WorkbenchResolutionOption[]>(DEFAULT_RESOLUTIONS);
   const [durations, setDurations] =
     useState<WorkbenchDurationOption[]>(DEFAULT_DURATIONS);
+  const [aiModels, setAiModels] = useState<WorkbenchModelOption[]>([]);
+  const [selectedModelId, setSelectedModelId] = useState<number | null>(null);
   const [activeJobs, setActiveJobs] = useState<WorkbenchJobRecord[]>([]);
   const [recentJobs, setRecentJobs] = useState<WorkbenchJobRecord[]>([]);
   const [historyTotal, setHistoryTotal] = useState(0);
 
   const [templateId, setTemplateId] =
-    useState<WorkbenchTemplatePreset["id"]>("popup-quote");
+    useState<WorkbenchTemplateId>("popup-quote");
   const [templatePickerOpen, setTemplatePickerOpen] = useState(false);
   const [scriptText, setScriptText] = useState("");
   const [speedTier, setSpeedTier] = useState<SpeedTier>("fast");
@@ -123,7 +155,19 @@ export default function WorkbenchPage() {
 
   const applyJobToForm = useCallback(
     (job: WorkbenchJobRecord, withScroll = false) => {
-      setTemplateId(job.template_id);
+      if (isDirectorTemplateId(job.template_id) || isDirectorFilmSpec(job.scene_spec)) {
+        setEngineMode("director");
+        const styleKey = isDirectorFilmSpec(job.scene_spec)
+          ? job.scene_spec.motionStyleId
+          : String(job.template_id).replace(/^director:/, "");
+        if (styleKey) setMotionStyleId(styleKey);
+        if (isDirectorFilmSpec(job.scene_spec)) {
+          setDirectorAspect(job.scene_spec.aspectRatio);
+        }
+      } else {
+        setEngineMode("standard");
+        setTemplateId(job.template_id as WorkbenchTemplateId);
+      }
       setScriptText(job.script_text);
       if (job.accent_color) setAccentColor(job.accent_color);
       setRefImageUrl(job.reference_image_url);
@@ -133,10 +177,13 @@ export default function WorkbenchPage() {
       if (job.scene_spec && "targetDurationSec" in job.scene_spec) {
         setTargetDuration(job.scene_spec.targetDurationSec ?? null);
       }
-      if (
-        job.speed_tier === "fast" ||
-        user?.membership_tier === "svip"
-      ) {
+      const requiredForJob =
+        job.speed_tier === "turbo"
+          ? "svip"
+          : job.speed_tier === "svip"
+            ? "pro"
+            : "free";
+      if (tierSatisfies(user?.membership_tier, requiredForJob)) {
         setSpeedTier(job.speed_tier);
       }
       if (withScroll && typeof window !== "undefined") {
@@ -152,21 +199,40 @@ export default function WorkbenchPage() {
         ? new URLSearchParams(window.location.search)
         : null;
     const tplParam = search?.get("tpl") ?? null;
+    const modeParam = search?.get("mode") ?? null;
     const hasReuseParam = Boolean(search?.get("reuse"));
+    if (modeParam === "director") {
+      setEngineMode("director");
+    }
 
-    apiFetch<{
+    const ctrl = new AbortController();
+    cachedApiFetch<{
       templates: WorkbenchTemplatePreset[];
+      motionStyles?: MotionStylePreset[];
       tiers: WorkbenchTierPreset[];
       resolutions?: WorkbenchResolutionOption[];
       durations?: WorkbenchDurationOption[];
+      models?: WorkbenchModelOption[];
       aiEnabled?: boolean;
       aiModel?: string | null;
-    }>("/workbench/presets")
+    }>("/workbench/presets", 300_000, { signal: ctrl.signal })
       .then((res) => {
         setTemplates(res.templates);
+        if (res.motionStyles?.length) {
+          setMotionStyles(res.motionStyles);
+        }
         setTiers(res.tiers);
         if (res.resolutions?.length) setResolutions(res.resolutions);
         if (res.durations?.length) setDurations(res.durations);
+        if (res.models && res.models.length > 0) {
+          setAiModels(res.models);
+          const defModel =
+            res.models.find((m) => m.isDefault) ?? res.models[0];
+          setSelectedModelId((prev) => prev ?? defModel.id);
+        } else {
+          setAiModels([]);
+          setSelectedModelId(null);
+        }
         setAiEnabled(Boolean(res.aiEnabled));
         setAiModel(res.aiModel ?? null);
         const target =
@@ -178,6 +244,7 @@ export default function WorkbenchPage() {
         }
       })
       .catch(() => {});
+    return () => ctrl.abort();
   }, []);
 
   // 支持从「我的空间」通过 /workbench?reuse=<job_id> 一键带参回填
@@ -241,11 +308,12 @@ export default function WorkbenchPage() {
 
   const activeJobCount = activeJobs.length;
 
-  // 仅当存在活跃任务时启用轻量兜底轮询（只拉 status=active，不携带 scene_spec）
+  // 仅当存在活跃任务时启用轻量兜底轮询（2.5s 间隔，切后台自动暂停，切回前台立即同步）
   useEffect(() => {
     if (!user || activeJobCount === 0) return;
 
-    const timer = setInterval(async () => {
+    const pollOnce = async () => {
+      if (document.hidden) return;
       try {
         const res = await apiFetch<WorkbenchJobListResponse>(
           "/workbench/jobs?status=active&page=1&page_size=20"
@@ -258,9 +326,17 @@ export default function WorkbenchPage() {
       } catch {
         // 忽略单次轮询失败
       }
-    }, 1000);
+    };
 
-    return () => clearInterval(timer);
+    const timer = setInterval(() => void pollOnce(), 2500);
+    const onVisible = () => {
+      if (!document.hidden) void pollOnce();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [user, activeJobCount, loadRecentJobs, refreshMe]);
 
   const currentTpl = useMemo(
@@ -268,10 +344,95 @@ export default function WorkbenchPage() {
     [templates, templateId]
   );
 
+  const currentMotionStyle = useMemo(
+    () =>
+      motionStyles.find((s) => s.id === motionStyleId) ??
+      motionStyles[0] ??
+      null,
+    [motionStyles, motionStyleId]
+  );
+
   const currentTier = useMemo(
     () => tiers.find((t) => t.id === speedTier) ?? tiers[0] ?? null,
     [tiers, speedTier]
   );
+
+  const effectiveCreditsCost = useMemo(() => {
+    if (engineMode === "director") {
+      return speedTier === "turbo" ? 20 : 15;
+    }
+    return currentTier?.credits ?? 5;
+  }, [engineMode, speedTier, currentTier?.credits]);
+
+  const currentModel = useMemo(
+    () =>
+      aiModels.find((m) => m.id === selectedModelId) ??
+      aiModels.find((m) => m.isDefault) ??
+      aiModels[0] ??
+      null,
+    [aiModels, selectedModelId]
+  );
+
+  const resolutionOptions = useMemo(
+    () =>
+      resolutions.map((opt) => ({
+        value: opt.id,
+        label: opt.label,
+        description: opt.desc,
+      })),
+    [resolutions]
+  );
+
+  const durationOptions = useMemo(
+    () =>
+      durations.map((opt) => ({
+        value: opt.seconds === null ? "auto" : String(opt.seconds),
+        label: opt.label,
+      })),
+    [durations]
+  );
+
+  const modelOptions = useMemo(
+    () =>
+      aiModels.map((m) => ({
+        value: String(m.id),
+        label: m.name,
+        description: m.description || m.providerLabel,
+        badge:
+          m.minMembershipTier !== "free"
+            ? getTierLabel(m.minMembershipTier)
+            : undefined,
+        locked:
+          m.minMembershipTier !== "free" &&
+          (!user || !tierSatisfies(user.membership_tier, m.minMembershipTier)),
+      })),
+    [aiModels, user]
+  );
+
+  // 原生色盘拖动 rAF 节流，避免 60Hz 全页重渲染
+  const colorRafRef = useRef<number | null>(null);
+  const pendingColorRef = useRef<string | null>(null);
+  const handleAccentColorChange = useCallback((nextColor: string) => {
+    pendingColorRef.current = nextColor;
+    if (colorRafRef.current !== null) return;
+    colorRafRef.current = requestAnimationFrame(() => {
+      colorRafRef.current = null;
+      if (pendingColorRef.current !== null) {
+        setAccentColor(pendingColorRef.current);
+      }
+    });
+  }, []);
+
+  // 管理活跃 SSE 连接并在页面卸载时统一 abort
+  const sseControllersRef = useRef<Set<AbortController>>(new Set());
+  useEffect(() => {
+    const controllers = sseControllersRef.current;
+    return () => {
+      if (colorRafRef.current !== null) cancelAnimationFrame(colorRafRef.current);
+      for (const ctrl of controllers) ctrl.abort();
+      controllers.clear();
+    };
+  }, []);
 
   async function handleSelectImage(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -309,9 +470,12 @@ export default function WorkbenchPage() {
   const subscribeJobSse = useCallback(
     async (jobId: number) => {
       const token = getStoredToken();
+      const ctrl = new AbortController();
+      sseControllersRef.current.add(ctrl);
       try {
         const res = await fetch(`/api/v1/workbench/jobs/${jobId}/stream`, {
           headers: token ? { Authorization: `Bearer ${token}` } : {},
+          signal: ctrl.signal,
         });
         if (!res.ok || !res.body) return;
         const reader = res.body.getReader();
@@ -335,10 +499,13 @@ export default function WorkbenchPage() {
                   prev.filter((j) => j.id !== updated.id)
                 );
                 setRecentJobs((prev) => {
+                  const alreadyIn = prev.some((j) => j.id === updated.id);
+                  if (!alreadyIn) {
+                    setHistoryTotal((t) => t + 1);
+                  }
                   const deduped = prev.filter((j) => j.id !== updated.id);
                   return [updated, ...deduped].slice(0, RECENT_LIMIT);
                 });
-                void loadRecentJobs();
                 void refreshMe();
                 if (updated.status === "completed") {
                   showToast(`#${updated.id} 制作成功`);
@@ -359,9 +526,11 @@ export default function WorkbenchPage() {
         }
       } catch {
         // 短轮询兜底
+      } finally {
+        sseControllersRef.current.delete(ctrl);
       }
     },
-    [loadRecentJobs, refreshMe, showToast]
+    [refreshMe, showToast]
   );
 
   async function handleGenerate(e: React.FormEvent) {
@@ -375,18 +544,34 @@ export default function WorkbenchPage() {
       return;
     }
 
-    if (currentTier?.requiresSvip && user.membership_tier !== "svip") {
+    if (
+      currentModel &&
+      currentModel.minMembershipTier !== "free" &&
+      !tierSatisfies(user.membership_tier, currentModel.minMembershipTier)
+    ) {
+      const reqLabel = getTierLabel(currentModel.minMembershipTier);
       setGateReason({
         code: "MEMBERSHIP_REQUIRED",
-        message: `「${currentTier.label}」通道仅限 SVIP 会员使用。`,
+        message: `「${currentModel.name}」模型仅限 ${reqLabel} 及以上会员使用，请切换模型或升级会员。`,
       });
       return;
     }
-    if (currentTier && user.credits < currentTier.credits) {
+
+    const tierRequired =
+      currentTier?.minMembershipTier ??
+      (currentTier?.requiresSvip ? "svip" : "free");
+    if (currentTier && !tierSatisfies(user.membership_tier, tierRequired)) {
+      setGateReason({
+        code: "MEMBERSHIP_REQUIRED",
+        message: `「${currentTier.label}」通道仅限 ${getTierLabel(tierRequired)} 及以上会员使用。`,
+      });
+      return;
+    }
+    if (user.credits < effectiveCreditsCost) {
       setGateReason({
         code: "INSUFFICIENT_CREDITS",
-        message: `需 ${currentTier.credits} 积分，当前剩余 ${user.credits}。`,
-        requiredCredits: currentTier.credits,
+        message: `需 ${effectiveCreditsCost} 积分，当前剩余 ${user.credits}。`,
+        requiredCredits: effectiveCreditsCost,
         currentCredits: user.credits,
       });
       return;
@@ -394,22 +579,45 @@ export default function WorkbenchPage() {
 
     setSubmitting(true);
     try {
-      const job = await apiFetch<WorkbenchJobRecord>("/workbench/jobs", {
-        method: "POST",
-        body: JSON.stringify({
-          template_id: templateId,
-          speed_tier: speedTier,
-          script_text: scriptText.trim(),
-          reference_image_url: refImageUrl,
-          accent_color: accentColor,
-          resolution,
-          target_duration: targetDuration,
-        }),
-      });
+      const job =
+        engineMode === "director"
+          ? await apiFetch<WorkbenchJobRecord>("/workbench/director/jobs", {
+              method: "POST",
+              body: JSON.stringify({
+                motion_style_id: motionStyleId,
+                speed_tier: speedTier,
+                script_text: scriptText.trim(),
+                accent_color: accentColor,
+                aspect_ratio: directorAspect,
+                resolution,
+                target_duration: targetDuration,
+                model_id: selectedModelId,
+              }),
+            })
+          : await apiFetch<WorkbenchJobRecord>("/workbench/jobs", {
+              method: "POST",
+              body: JSON.stringify({
+                template_id: templateId,
+                speed_tier: speedTier,
+                script_text: scriptText.trim(),
+                reference_image_url: refImageUrl,
+                accent_color: accentColor,
+                resolution,
+                target_duration: targetDuration,
+                model_id: selectedModelId,
+              }),
+            });
       setActiveJobs((prev) => [job, ...prev.filter((j) => j.id !== job.id)]);
-      showToast(`已提交 #${job.id} (-${job.credits_cost})`);
+      showToast(
+        engineMode === "director"
+          ? `已启动 AI 导演多线程任务 #${job.id} (-${job.credits_cost})`
+          : `已提交 #${job.id} (-${job.credits_cost})`
+      );
       void refreshMe();
       void subscribeJobSse(job.id);
+      if (engineMode === "director") {
+        setViewingJob(job);
+      }
     } catch (err) {
       if (
         err instanceof ApiError &&
@@ -447,6 +655,18 @@ export default function WorkbenchPage() {
       setLoginModalOpen(true);
       return;
     }
+    if (
+      currentModel &&
+      currentModel.minMembershipTier !== "free" &&
+      !tierSatisfies(user.membership_tier, currentModel.minMembershipTier)
+    ) {
+      const reqLabel = getTierLabel(currentModel.minMembershipTier);
+      setGateReason({
+        code: "MEMBERSHIP_REQUIRED",
+        message: `「${currentModel.name}」模型仅限 ${reqLabel} 及以上会员使用，请切换模型或升级会员。`,
+      });
+      return;
+    }
     const seed = aiTopic.trim() || scriptText.trim();
     if (seed.length < 2) {
       showToast("请输入一句话主题或草稿");
@@ -462,6 +682,7 @@ export default function WorkbenchPage() {
             topic: seed,
             template_id: templateId,
             auto_recommend_template: aiAutoRecommend,
+            model_id: selectedModelId,
           }),
         }
       );
@@ -478,7 +699,11 @@ export default function WorkbenchPage() {
           : res.reason
       );
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "AI 帮写失败");
+      if (err instanceof ApiError && err.code === "MEMBERSHIP_REQUIRED") {
+        setGateReason({ code: err.code, message: err.message });
+      } else {
+        showToast(err instanceof Error ? err.message : "AI 帮写失败");
+      }
     } finally {
       setAiWriting(false);
     }
@@ -521,20 +746,25 @@ export default function WorkbenchPage() {
           )}
           {user ? (
             <>
-              <span
-                className={`inline-flex items-center gap-1 rounded-full px-3 py-1.5 font-semibold ${
-                  user.membership_tier === "svip"
-                    ? "bg-[var(--mc-ink)] text-[var(--mc-surface)]"
-                    : "mc-card text-[var(--mc-ink-muted)]"
+              <Link
+                href="/me?tab=membership"
+                title="查看会员权益与升级"
+                className={`inline-flex items-center gap-1 rounded-full px-3 py-1.5 font-semibold transition hover:opacity-90 ${
+                  TIER_META[user.membership_tier]?.badgeClass ??
+                  "mc-card text-[var(--mc-ink-muted)]"
                 }`}
               >
                 <Crown className="h-3 w-3 text-amber-400" />
-                {user.membership_tier === "svip" ? "SVIP" : "Free"}
-              </span>
-              <span className="mc-card inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 font-mono font-bold tabular-nums">
+                {getTierLabel(user.membership_tier)}
+              </Link>
+              <Link
+                href="/me?tab=checkin"
+                title="每日签到领积分与查看流水"
+                className="mc-card inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 font-mono font-bold tabular-nums transition hover:border-[var(--mc-ink)]"
+              >
                 <Coins className="h-3.5 w-3.5 text-amber-500" />
                 {user.credits}
-              </span>
+              </Link>
             </>
           ) : (
             <button
@@ -548,66 +778,186 @@ export default function WorkbenchPage() {
         </div>
       </header>
 
-      {/* 1. 紧凑已选模板条（点击弹出模板选择器，选中后自动收起） */}
-      <section className="mt-6">
-        <div
-          role="button"
-          tabIndex={0}
-          onClick={() => setTemplatePickerOpen(true)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              setTemplatePickerOpen(true);
-            }
-          }}
-          className="mc-card mc-card-hover group flex cursor-pointer flex-col gap-3 rounded-[22px] p-3 sm:flex-row sm:items-center sm:justify-between sm:p-3.5"
-        >
-          <div className="flex min-w-0 items-center gap-3.5">
-            <div className="w-28 shrink-0 sm:w-32">
-              <PresetStagePreview
-                templateId={currentTpl?.id ?? templateId}
-                accentColor={accentColor}
-              />
-            </div>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="mc-index-badge">
-                  {String(
-                    Math.max(
-                      1,
-                      templates.findIndex((t) => t.id === templateId) + 1
-                    )
-                  ).padStart(2, "0")}
-                </span>
-                <span className="truncate text-sm font-extrabold tracking-tight sm:text-base">
-                  {currentTpl?.name ?? "选择动效模板"}
-                </span>
-                {currentTpl && (
-                  <span className="rounded-full bg-[var(--mc-surface-muted)] px-2 py-0.5 font-mono text-[10px] font-medium text-[var(--mc-ink-muted)]">
-                    {currentTpl.category} · {currentTpl.aspectRatio}
-                  </span>
-                )}
-              </div>
-              {currentTpl && (
-                <p className="mt-1 line-clamp-1 text-xs text-[var(--mc-ink-muted)]">
-                  {currentTpl.description}
-                </p>
-              )}
-            </div>
+      {/* 1. 双引擎模式切换 + 模板/风格选择区 */}
+      <section className="mt-6 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="inline-flex rounded-full border border-[var(--mc-border)] bg-[var(--mc-surface-muted)] p-1">
+            <button
+              type="button"
+              onClick={() => setEngineMode("standard")}
+              className={`cursor-pointer rounded-full px-4 py-1.5 text-xs font-bold transition ${
+                engineMode === "standard"
+                  ? "bg-[var(--mc-surface)] text-[var(--mc-ink)] shadow-xs"
+                  : "text-[var(--mc-ink-muted)] hover:text-[var(--mc-ink)]"
+              }`}
+            >
+              极速标准模板（{templates.length || 7}）
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setEngineMode("director");
+                if (currentMotionStyle) {
+                  setAccentColor(currentMotionStyle.defaultAccent);
+                }
+              }}
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-bold transition ${
+                engineMode === "director"
+                  ? "bg-[var(--mc-ink)] text-[var(--mc-surface)] shadow-xs"
+                  : "text-[var(--mc-ink-muted)] hover:text-[var(--mc-ink)]"
+              }`}
+            >
+              <Sparkles className="h-3.5 w-3.5 text-sky-400" />
+              AI 3D 导演 · Three.js 多线程
+            </button>
           </div>
 
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              setTemplatePickerOpen(true);
-            }}
-            className="inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-full border border-[var(--mc-border)] bg-[var(--mc-surface)] px-4 py-2 text-xs font-semibold text-[var(--mc-ink)] transition group-hover:border-[var(--mc-ink)]"
-          >
-            <LayoutGrid className="h-3.5 w-3.5" />
-            切换模板（{templates.length || 7}）
-          </button>
+          {engineMode === "director" && (
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-[var(--mc-border)] bg-[var(--mc-surface)] px-2 py-1 text-[11px]">
+              <span className="px-1.5 font-medium text-[var(--mc-ink-muted)]">画幅</span>
+              {(["16:9", "9:16", "1:1"] as const).map((ratio) => (
+                <button
+                  key={ratio}
+                  type="button"
+                  onClick={() => setDirectorAspect(ratio)}
+                  className={`cursor-pointer rounded-full px-2.5 py-0.5 font-mono font-semibold transition ${
+                    directorAspect === ratio
+                      ? "bg-[var(--mc-ink)] text-[var(--mc-surface)]"
+                      : "text-[var(--mc-ink-muted)] hover:text-[var(--mc-ink)]"
+                  }`}
+                >
+                  {ratio}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
+
+        {engineMode === "standard" ? (
+          <div
+            role="button"
+            tabIndex={0}
+            onClick={() => setTemplatePickerOpen(true)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                setTemplatePickerOpen(true);
+              }
+            }}
+            className="mc-card mc-card-hover group flex cursor-pointer flex-col gap-3 rounded-[22px] p-3 sm:flex-row sm:items-center sm:justify-between sm:p-3.5"
+          >
+            <div className="flex min-w-0 items-center gap-3.5">
+              <div className="w-28 shrink-0 sm:w-32">
+                <PresetStagePreview
+                  templateId={currentTpl?.id ?? templateId}
+                  accentColor={accentColor}
+                />
+              </div>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="mc-index-badge">
+                    {String(
+                      Math.max(
+                        1,
+                        templates.findIndex((t) => t.id === templateId) + 1
+                      )
+                    ).padStart(2, "0")}
+                  </span>
+                  <span className="truncate text-sm font-extrabold tracking-tight sm:text-base">
+                    {currentTpl?.name ?? "选择动效模板"}
+                  </span>
+                  {currentTpl && (
+                    <span className="rounded-full bg-[var(--mc-surface-muted)] px-2 py-0.5 font-mono text-[10px] font-medium text-[var(--mc-ink-muted)]">
+                      {currentTpl.category} · {currentTpl.aspectRatio}
+                    </span>
+                  )}
+                </div>
+                {currentTpl && (
+                  <p className="mt-1 line-clamp-1 text-xs text-[var(--mc-ink-muted)]">
+                    {currentTpl.description}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setTemplatePickerOpen(true);
+              }}
+              className="inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-full border border-[var(--mc-border)] bg-[var(--mc-surface)] px-4 py-2 text-xs font-semibold text-[var(--mc-ink)] transition group-hover:border-[var(--mc-ink)]"
+            >
+              <LayoutGrid className="h-3.5 w-3.5" />
+              切换模板（{templates.length || 7}）
+            </button>
+          </div>
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {motionStyles.map((st, idx) => {
+              const active = st.id === motionStyleId;
+              return (
+                <button
+                  key={st.id}
+                  type="button"
+                  onClick={() => {
+                    setMotionStyleId(st.id);
+                    setAccentColor(st.defaultAccent);
+                    if (!scriptText.trim()) {
+                      setScriptText(st.sampleScript);
+                    }
+                  }}
+                  className={`mc-card flex cursor-pointer flex-col justify-between rounded-[20px] p-3.5 text-left transition ${
+                    active
+                      ? "ring-2 ring-[var(--mc-ink)]"
+                      : "hover:border-[var(--mc-ink)]/40"
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="mc-index-badge">
+                        {String(idx + 1).padStart(2, "0")}
+                      </span>
+                      <span className="rounded-full bg-[var(--mc-surface-muted)] px-2 py-0.5 font-mono text-[10px] text-[var(--mc-ink-muted)]">
+                        {st.category}
+                      </span>
+                    </div>
+                    <div className="mt-2.5 flex items-center gap-1.5">
+                      {(st.previewPalette || []).slice(0, 4).map((hex, pi) => (
+                        <span
+                          key={`${st.id}-c-${pi}`}
+                          className="h-3 w-6 rounded-full border border-black/10"
+                          style={{ backgroundColor: hex }}
+                        />
+                      ))}
+                    </div>
+                    <div className="mt-2.5 text-sm font-extrabold tracking-tight">
+                      {st.name}
+                    </div>
+                    <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-[var(--mc-ink-muted)]">
+                      {st.description}
+                    </p>
+                  </div>
+                  <div className="mt-3 flex items-center justify-between text-[10px] font-mono text-[var(--mc-ink-muted)]">
+                    <span>Three.js 3D · frame(t)</span>
+                    <span
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setMotionStyleId(st.id);
+                        setAccentColor(st.defaultAccent);
+                        setScriptText(st.sampleScript);
+                        showToast(`已填入「${st.name}」示例脚本`);
+                      }}
+                      className="underline hover:text-[var(--mc-ink)]"
+                    >
+                      填入示例
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </section>
 
       {/* 2. 极简创作输入盒 + 三档通道 */}
@@ -743,59 +1093,53 @@ export default function WorkbenchPage() {
                 <input
                   type="color"
                   value={accentColor}
-                  onChange={(e) => setAccentColor(e.target.value)}
+                  onChange={(e) => handleAccentColorChange(e.target.value)}
                   className="sr-only"
                 />
               </label>
 
-              {/* 分辨率选择 */}
-              <div
-                className="inline-flex items-center gap-1 rounded-full bg-[var(--mc-surface)] px-2.5 py-1 text-xs"
+              {/* 分辨率选择（统一主题下拉） */}
+              <ThemedSelect
+                value={resolution}
+                onChange={(v) => setResolution(v as VideoResolution)}
+                ariaLabel="选择分辨率"
                 title="输出视频分辨率"
-              >
-                <Monitor className="h-3.5 w-3.5 text-[var(--mc-ink-muted)]" />
-                <select
-                  value={resolution}
-                  onChange={(e) =>
-                    setResolution(e.target.value as VideoResolution)
-                  }
-                  aria-label="选择分辨率"
-                  className="cursor-pointer bg-transparent font-mono text-[11px] font-semibold text-[var(--mc-ink)] focus:outline-none"
-                >
-                  {resolutions.map((opt) => (
-                    <option key={opt.id} value={opt.id}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
+                size="xs"
+                icon={<Monitor className="h-3.5 w-3.5" />}
+                className="font-mono"
+                options={resolutionOptions}
+              />
 
-              {/* 目标时长选择 */}
-              <div
-                className="inline-flex items-center gap-1 rounded-full bg-[var(--mc-surface)] px-2.5 py-1 text-xs"
+              {/* 目标时长选择（统一主题下拉） */}
+              <ThemedSelect
+                value={targetDuration === null ? "auto" : String(targetDuration)}
+                onChange={(v) =>
+                  setTargetDuration(v === "auto" ? null : Number(v))
+                }
+                ariaLabel="选择目标时长"
                 title="目标视频时长"
-              >
-                <Timer className="h-3.5 w-3.5 text-[var(--mc-ink-muted)]" />
-                <select
-                  value={targetDuration === null ? "auto" : String(targetDuration)}
-                  onChange={(e) =>
-                    setTargetDuration(
-                      e.target.value === "auto" ? null : Number(e.target.value)
-                    )
+                size="xs"
+                icon={<Timer className="h-3.5 w-3.5" />}
+                className="font-mono"
+                options={durationOptions}
+              />
+
+              {/* 多模型选择（后台配置并启用时展示，支持 SVIP 等级标识） */}
+              {aiModels.length > 0 && (
+                <ThemedSelect
+                  value={
+                    selectedModelId !== null
+                      ? String(selectedModelId)
+                      : String(aiModels[0].id)
                   }
-                  aria-label="选择目标时长"
-                  className="cursor-pointer bg-transparent font-mono text-[11px] font-semibold text-[var(--mc-ink)] focus:outline-none"
-                >
-                  {durations.map((opt) => (
-                    <option
-                      key={opt.id}
-                      value={opt.seconds === null ? "auto" : String(opt.seconds)}
-                    >
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
+                  onChange={(v) => setSelectedModelId(Number(v))}
+                  ariaLabel="选择 AI 模型"
+                  title="选择用于 AI 帮写与智能拆镜的模型"
+                  size="xs"
+                  icon={<Cpu className="h-3.5 w-3.5" />}
+                  options={modelOptions}
+                />
+              )}
             </div>
 
             <span className="font-mono text-[11px] text-[var(--mc-ink-muted)] tabular-nums">
@@ -809,8 +1153,11 @@ export default function WorkbenchPage() {
           <div className="inline-grid grid-cols-3 gap-1.5 rounded-2xl bg-[var(--mc-surface-muted)] p-1">
             {tiers.map((tier) => {
               const selected = speedTier === tier.id;
+              const reqTier =
+                tier.minMembershipTier ?? (tier.requiresSvip ? "svip" : "free");
               const locked =
-                tier.requiresSvip && (!user || user.membership_tier !== "svip");
+                reqTier !== "free" &&
+                (!user || !tierSatisfies(user.membership_tier, reqTier));
               return (
                 <button
                   key={tier.id}
@@ -829,7 +1176,11 @@ export default function WorkbenchPage() {
                   ) : null}
                   <span>{tier.label}</span>
                   <span className="font-mono text-[11px] opacity-65 tabular-nums">
-                    {tier.credits}
+                    {engineMode === "director"
+                      ? tier.id === "turbo"
+                        ? 20
+                        : 15
+                      : tier.credits}
                   </span>
                   {locked && <Lock className="h-2.5 w-2.5 text-amber-500" />}
                 </button>
@@ -844,10 +1195,14 @@ export default function WorkbenchPage() {
           >
             {submitting ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : engineMode === "director" ? (
+              <Sparkles className="h-3.5 w-3.5 text-sky-400" />
             ) : (
               <Wand2 className="h-3.5 w-3.5" />
             )}
-            生成 · {currentTier?.credits ?? 5} 分
+            {engineMode === "director"
+              ? `多线程导演生成 · ${effectiveCreditsCost} 分`
+              : `生成 · ${effectiveCreditsCost} 分`}
           </button>
         </div>
       </form>
@@ -906,9 +1261,21 @@ export default function WorkbenchPage() {
                       </div>
                     </div>
 
-                    <span className="shrink-0 font-mono text-xs font-bold tabular-nums">
-                      {job.progress_percent}%
-                    </span>
+                    <div className="flex shrink-0 items-center gap-2">
+                      {isDirectorTemplateId(job.template_id) && (
+                        <button
+                          type="button"
+                          onClick={() => setViewingJob(job)}
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-[var(--mc-ink)] px-3 py-1 text-[11px] font-semibold text-[var(--mc-surface)] hover:opacity-90"
+                        >
+                          <Play className="h-3 w-3" />
+                          实时导演台
+                        </button>
+                      )}
+                      <span className="font-mono text-xs font-bold tabular-nums">
+                        {job.progress_percent}%
+                      </span>
+                    </div>
                   </div>
 
                   <div className="mt-2.5 h-1 w-full overflow-hidden rounded-full bg-[var(--mc-surface-muted)]">
@@ -1086,40 +1453,44 @@ export default function WorkbenchPage() {
         )}
       </section>
 
-      {/* 模板选择器弹窗（选中后自动关闭） */}
-      <WorkbenchTemplatePickerModal
-        open={templatePickerOpen}
-        templates={templates}
-        selectedId={templateId}
-        accentColor={accentColor}
-        onSelect={(tpl) => {
-          setTemplateId(tpl.id);
-          setAccentColor(tpl.defaultAccent);
-          const trimmed = scriptText.trim();
-          const isSample =
-            !trimmed ||
-            templates.some((item) => item.sampleScript.trim() === trimmed);
-          if (isSample) {
-            setScriptText(tpl.sampleScript);
-          }
-          showToast(`已切换模板：${tpl.name}`);
-        }}
-        onClose={() => setTemplatePickerOpen(false)}
-      />
+      {/* 模板选择器弹窗（仅打开时按需挂载与加载） */}
+      {templatePickerOpen && (
+        <WorkbenchTemplatePickerModal
+          open={templatePickerOpen}
+          templates={templates}
+          selectedId={templateId}
+          accentColor={accentColor}
+          onSelect={(tpl) => {
+            setTemplateId(tpl.id);
+            setAccentColor(tpl.defaultAccent);
+            const trimmed = scriptText.trim();
+            const isSample =
+              !trimmed ||
+              templates.some((item) => item.sampleScript.trim() === trimmed);
+            if (isSample) {
+              setScriptText(tpl.sampleScript);
+            }
+            showToast(`已切换模板：${tpl.name}`);
+          }}
+          onClose={() => setTemplatePickerOpen(false)}
+        />
+      )}
 
-      {/* 在线预览 + 局部改字弹窗（按需拉取完整 scene_spec） */}
-      <WorkbenchJobModal
-        jobId={viewingJob?.id ?? null}
-        initialJob={viewingJob}
-        onClose={() => setViewingJob(null)}
-        onSaved={(updated) => {
-          setRecentJobs((prev) =>
-            prev.map((j) => (j.id === updated.id ? updated : j))
-          );
-          setViewingJob(updated);
-        }}
-        onToast={showToast}
-      />
+      {/* 在线预览 + 局部改字弹窗（仅打开时按需挂载与加载） */}
+      {viewingJob && (
+        <WorkbenchJobModal
+          jobId={viewingJob.id}
+          initialJob={viewingJob}
+          onClose={() => setViewingJob(null)}
+          onSaved={(updated) => {
+            setRecentJobs((prev) =>
+              prev.map((j) => (j.id === updated.id ? updated : j))
+            );
+            setViewingJob(updated);
+          }}
+          onToast={showToast}
+        />
+      )}
 
       <MembershipGateModal
         reason={gateReason}

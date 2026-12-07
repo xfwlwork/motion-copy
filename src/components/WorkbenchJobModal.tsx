@@ -1,10 +1,16 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useDeferredValue, useEffect, useRef, useState } from "react";
 import { Clock, Loader2, Save, X } from "lucide-react";
-import type { WorkbenchJobRecord, WorkbenchSceneSpec } from "@/types/template";
+import {
+  isDirectorFilmSpec,
+  isDirectorTemplateId,
+  type WorkbenchJobRecord,
+  type WorkbenchSceneSpec,
+} from "@/types/template";
 import { apiFetch } from "@/lib/api-client";
 import { MotionCanvasPlayer } from "@/components/MotionCanvasPlayer";
+import { DirectorJobModal } from "@/components/DirectorJobModal";
 import {
   formatElapsedDuration,
   formatFullDateTime,
@@ -19,6 +25,13 @@ interface WorkbenchJobModalProps {
   onToast?: (msg: string) => void;
 }
 
+function cloneSpec(spec: WorkbenchSceneSpec): WorkbenchSceneSpec {
+  if (typeof structuredClone === "function") {
+    return structuredClone(spec);
+  }
+  return JSON.parse(JSON.stringify(spec)) as WorkbenchSceneSpec;
+}
+
 export function WorkbenchJobModal({
   jobId,
   initialJob,
@@ -30,6 +43,8 @@ export function WorkbenchJobModal({
   const [editingSpec, setEditingSpec] = useState<WorkbenchSceneSpec | null>(
     null
   );
+  // 延迟向 Canvas 播放器同步编辑态，保证快速中文打字与拖色盘 0 卡顿
+  const deferredSpec = useDeferredValue(editingSpec);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [activeSceneIdx, setActiveSceneIdx] = useState<number>(0);
@@ -39,6 +54,18 @@ export function WorkbenchJobModal({
   } | null>(null);
   const [savingSpec, setSavingSpec] = useState(false);
 
+  const initialJobRef = useRef(initialJob);
+  initialJobRef.current = initialJob;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  const isDirectorJob =
+    isDirectorTemplateId(job?.template_id) ||
+    isDirectorTemplateId(initialJob?.template_id) ||
+    isDirectorFilmSpec(job?.scene_spec) ||
+    isDirectorFilmSpec(initialJob?.scene_spec);
+
+  // 仅在切换 jobId 时初始化，避免保存回调更新 initialJob 引用时重复深拷贝并跳回第一幕
   useEffect(() => {
     if (jobId === null) {
       setJob(null);
@@ -48,59 +75,84 @@ export function WorkbenchJobModal({
       return;
     }
 
-    let cancelled = false;
-    setActiveSceneIdx(0);
-    setSeekTarget(null);
-    setErrorMsg(null);
-
-    if (initialJob && initialJob.id === jobId && initialJob.scene_spec) {
-      setJob(initialJob);
-      setEditingSpec(
-        JSON.parse(JSON.stringify(initialJob.scene_spec)) as WorkbenchSceneSpec
-      );
+    const init = initialJobRef.current;
+    if (
+      init &&
+      init.id === jobId &&
+      (isDirectorTemplateId(init.template_id) || isDirectorFilmSpec(init.scene_spec))
+    ) {
+      setJob(init);
+      setEditingSpec(null);
       setLoading(false);
       return;
     }
 
-    setJob(initialJob && initialJob.id === jobId ? initialJob : null);
+    const ctrl = new AbortController();
+    setActiveSceneIdx(0);
+    setSeekTarget(null);
+    setErrorMsg(null);
+
+    if (init && init.id === jobId && init.scene_spec && !isDirectorFilmSpec(init.scene_spec)) {
+      setJob(init);
+      setEditingSpec(cloneSpec(init.scene_spec));
+      setLoading(false);
+      return;
+    }
+
+    setJob(init && init.id === jobId ? init : null);
     setEditingSpec(null);
     setLoading(true);
 
-    apiFetch<WorkbenchJobRecord>(`/workbench/jobs/${jobId}`)
+    apiFetch<WorkbenchJobRecord>(`/workbench/jobs/${jobId}`, {
+      signal: ctrl.signal,
+    })
       .then((detail) => {
-        if (cancelled) return;
+        if (ctrl.signal.aborted) return;
         setJob(detail);
+        if (isDirectorTemplateId(detail.template_id) || isDirectorFilmSpec(detail.scene_spec)) {
+          return;
+        }
         if (detail.scene_spec) {
-          setEditingSpec(
-            JSON.parse(JSON.stringify(detail.scene_spec)) as WorkbenchSceneSpec
-          );
+          setEditingSpec(cloneSpec(detail.scene_spec));
         } else {
           setErrorMsg("该作品暂未生成可编辑的分镜数据");
         }
       })
       .catch((err) => {
-        if (cancelled) return;
+        if (ctrl.signal.aborted) return;
         setErrorMsg(err instanceof Error ? err.message : "加载作品详情失败");
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!ctrl.signal.aborted) setLoading(false);
       });
 
     return () => {
-      cancelled = true;
+      ctrl.abort();
     };
-  }, [jobId, initialJob]);
+  }, [jobId]);
 
   useEffect(() => {
-    if (jobId === null) return;
+    if (jobId === null || isDirectorJob) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") onCloseRef.current();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [jobId, onClose]);
+  }, [jobId, isDirectorJob]);
 
   if (jobId === null) return null;
+
+  if (isDirectorJob) {
+    return (
+      <DirectorJobModal
+        jobId={jobId}
+        initialJob={job ?? initialJob}
+        onClose={onClose}
+        onSaved={onSaved}
+        onToast={onToast}
+      />
+    );
+  }
 
   function handleSelectScene(idx: number) {
     setActiveSceneIdx(idx);
@@ -243,7 +295,7 @@ export function WorkbenchJobModal({
           <div className="grid flex-1 gap-6 overflow-y-auto p-6 lg:grid-cols-12">
             <div className="lg:col-span-7">
               <MotionCanvasPlayer
-                spec={editingSpec}
+                spec={deferredSpec ?? editingSpec}
                 seekTarget={seekTarget}
                 onActiveSceneChange={setActiveSceneIdx}
               />
