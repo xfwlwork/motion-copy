@@ -1,11 +1,15 @@
 {
   "name": "motion-copy",
-  "version": "1.7.0",
+  "version": "2.0.0",
   "license": "MIT",
-  "description": "Open-source Vibe Motion template catalog, real-time Canvas 2D motion workbench, and AI Remix studio (Next.js + FastAPI).",
+  "description": "Open-source AI 3D & 2D code-driven video studio: multi-threaded Three.js AI Director, isolated browser sandbox, Overrides editing, 7-format export & motion plaza.",
   "keywords": [
+    "threejs",
+    "ai-video",
+    "code-driven-video",
     "motion-graphics",
     "vibe-motion",
+    "webgl",
     "remotion",
     "hyperframes",
     "motion-canvas",
@@ -22,6 +26,7 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
+    "vendor:three": "esbuild --bundle --minify --format=iife --global-name=THREE --outfile=public/vendor/three.min.js node_modules/three/build/three.module.js",
     "ingest:repo": "tsx scripts/ingest-repo.ts",
     "sync:github": "tsx scripts/sync-github.ts"
   },
@@ -29,7 +34,8 @@
     "lucide-react": "^0.511.0",
     "next": "^15.3.2",
     "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "react-dom": "^19.1.0",
+    "three": "^0.187.0"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.1.7",

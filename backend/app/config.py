@@ -68,10 +68,16 @@ def _parse_cors_origins(raw: str | None) -> list[str]:
 
 
 class Settings:
-    APP_VERSION: str = "1.7.0"
+    APP_VERSION: str = "2.0.0"
+    APP_TIMEZONE: str = os.getenv("APP_TIMEZONE", "Asia/Shanghai").strip() or "Asia/Shanghai"
     DATABASE_URL: str = os.getenv(
         "DATABASE_URL", f"sqlite:///{(DATA_DIR / 'motioncopy.db').as_posix()}"
     )
+    # 可插拔 Redis 加速（用于 Bitmap 签到、热点权益缓存、卡密核销分布式锁；未配置或断连时自动降级本地内存+DB）
+    REDIS_URL: str = os.getenv("REDIS_URL", "").strip()
+    REDIS_ENABLED: bool = _parse_bool(os.getenv("REDIS_ENABLED"), default=True)
+    REDIS_KEY_PREFIX: str = os.getenv("REDIS_KEY_PREFIX", "mc").strip().strip(":") or "mc"
+    REDIS_SOCKET_TIMEOUT: float = float(os.getenv("REDIS_SOCKET_TIMEOUT", "1.5"))
     JWT_SECRET: str = _resolve_jwt_secret()
     JWT_ALGORITHM: str = "HS256"
     JWT_EXPIRE_HOURS: int = int(os.getenv("JWT_EXPIRE_HOURS", "168"))
@@ -94,6 +100,9 @@ class Settings:
         os.getenv("LLM_MODEL") or os.getenv("OPENAI_MODEL") or "gpt-4o-mini"
     ).strip() or "gpt-4o-mini"
     LLM_TIMEOUT_SECONDS: float = float(os.getenv("LLM_TIMEOUT_SECONDS", "25"))
+    WORKBENCH_WORKER_CONCURRENCY: int = max(
+        1, min(16, int(os.getenv("WORKBENCH_WORKER_CONCURRENCY", "4")))
+    )
     PUBLIC_MEDIA_DIR: Path = Path(
         os.getenv("PUBLIC_MEDIA_DIR", str(PROJECT_ROOT / "public" / "media"))
     )
