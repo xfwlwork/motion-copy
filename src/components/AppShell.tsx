@@ -13,6 +13,7 @@ import {
   Compass,
   Cpu,
   Crown,
+  ExternalLink,
   FileCheck2,
   Film,
   Home,
@@ -39,6 +40,20 @@ const LoginModal = dynamic(
 );
 
 const SIDEBAR_KEY = "motioncopy_sidebar_collapsed_v1";
+const GITHUB_REPO_URL = "https://github.com/xfwlwork/motion-copy";
+
+function GithubMark({ className = "h-4 w-4" }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      aria-hidden="true"
+      className={className}
+    >
+      <path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z" />
+    </svg>
+  );
+}
 
 const MAIN_NAV = [
   { href: "/", label: "首页", icon: Home, matchExact: true },
@@ -250,8 +265,24 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           )}
         </div>
 
-        {/* 底部主题 + 账号 */}
-        <div className="space-y-2 border-t border-[var(--mc-border)]/70 p-3">
+        {/* 底部 GitHub + 主题 + 账号 */}
+        <div className="space-y-1.5 border-t border-[var(--mc-border)]/70 p-3">
+          <a
+            href={GITHUB_REPO_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            title={compact ? "GitHub 开源仓库" : "访问 MotionCopy GitHub 仓库"}
+            className={`flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-[var(--mc-ink-muted)] transition hover:bg-[var(--mc-surface-muted)] hover:text-[var(--mc-ink)] ${
+              compact ? "justify-center px-0" : "justify-between"
+            }`}
+          >
+            <span className="flex items-center gap-2.5">
+              <GithubMark className="h-4 w-4 shrink-0" />
+              {!compact && <span>GitHub</span>}
+            </span>
+            {!compact && <ExternalLink className="h-3 w-3 opacity-60" />}
+          </a>
+
           <button
             type="button"
             onClick={() => setThemeOpen(true)}
@@ -382,14 +413,26 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <Link href="/" className="text-sm font-bold tracking-tight">
             MotionCopy
           </Link>
-          <button
-            type="button"
-            onClick={() => setThemeOpen(true)}
-            aria-label="主题"
-            className="cursor-pointer rounded-xl p-2 text-[var(--mc-ink)]"
-          >
-            <Palette className="h-4 w-4" />
-          </button>
+          <div className="flex items-center gap-1">
+            <a
+              href={GITHUB_REPO_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="GitHub 开源仓库"
+              title="GitHub 开源仓库"
+              className="rounded-xl p-2 text-[var(--mc-ink)]"
+            >
+              <GithubMark className="h-4 w-4" />
+            </a>
+            <button
+              type="button"
+              onClick={() => setThemeOpen(true)}
+              aria-label="主题"
+              className="cursor-pointer rounded-xl p-2 text-[var(--mc-ink)]"
+            >
+              <Palette className="h-4 w-4" />
+            </button>
+          </div>
         </header>
 
         <div className="flex-1">{children}</div>
