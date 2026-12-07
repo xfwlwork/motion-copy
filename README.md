@@ -4,15 +4,42 @@
 
 **Open-Source AI 3D & 2D Code-Driven Video Studio · Multi-Threaded Three.js AI Director · Vibe Motion Plaza**
 
-[简体中文](./README.zh-CN.md) · [Architecture Docs](./docs/README.md) · [V2.0 3D Director Spec](./docs/v2.0-director-engine-architecture.md) · [Contributing](./CONTRIBUTING.md) · [Security](./SECURITY.md)
+[简体中文](./README.zh-CN.md) · [GitHub Repo](https://github.com/xfwlwork/motion-copy) · [Architecture Docs](./docs/README.md) · [V2.0 3D Director Spec](./docs/v2.0-director-engine-architecture.md) · [Contributing](./CONTRIBUTING.md) · [Security](./SECURITY.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-111111.svg)](./LICENSE)
-[![Version](https://img.shields.io/badge/Release-v2.0.0-2563EB.svg)](./docs/README.md)
+[![Version](https://img.shields.io/badge/Release-v2.0.0-2563EB.svg)](https://github.com/xfwlwork/motion-copy/releases/tag/v2.0.0)
 [![Next.js](https://img.shields.io/badge/Next.js-15-black)](https://nextjs.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-Python%203.12-009688)](https://fastapi.tiangolo.com/)
 [![Three.js](https://img.shields.io/badge/Three.js-WebGL%203D-049EF4)](https://threejs.org/)
 
 </div>
+
+---
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%">
+      <img src="./docs/screenshots/workbench-3d.png" alt="AI 3D Director Workbench" />
+      <p align="center"><b>AI 3D Director Workbench</b> — Multi-threaded Three.js 3D styles &amp; dual-engine switch</p>
+    </td>
+    <td width="50%">
+      <img src="./docs/screenshots/home.png" alt="MotionCopy Bento Home" />
+      <p align="center"><b>Bento Specimen Home</b> — 7 live Canvas 2D stages &amp; curated motion plaza</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="./docs/screenshots/plaza.png" alt="Open-Source Motion Plaza" />
+      <p align="center"><b>Vibe Motion Plaza</b> — Multi-framework open-source motion gallery</p>
+    </td>
+    <td width="50%">
+      <img src="./docs/screenshots/studio.png" alt="AI Remix Studio" />
+      <p align="center"><b>AI Remix Studio</b> — Structured parameter controls &amp; one-click Remix prompts</p>
+    </td>
+  </tr>
+</table>
 
 ---
 
@@ -82,7 +109,7 @@ flowchart LR
 ### Option 1: Docker Compose (Recommended)
 
 ```bash
-git clone <your-repo-url>
+git clone https://github.com/xfwlwork/motion-copy.git
 cd motion-copy
 docker compose up --build
 ```

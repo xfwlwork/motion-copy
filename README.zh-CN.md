@@ -4,15 +4,42 @@
 
 **开源 AI 3D & 2D 代码视频制片平台 · 多线程 Three.js 导演引擎 · Vibe Motion 动效广场**
 
-[English](./README.md) · [架构与演进文档](./docs/README.md) · [V2.0 3D 导演架构](./docs/v2.0-director-engine-architecture.md) · [贡献指南](./CONTRIBUTING.md) · [安全策略](./SECURITY.md)
+[English](./README.md) · [GitHub 仓库](https://github.com/xfwlwork/motion-copy) · [架构与演进文档](./docs/README.md) · [V2.0 3D 导演架构](./docs/v2.0-director-engine-architecture.md) · [贡献指南](./CONTRIBUTING.md) · [安全策略](./SECURITY.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-111111.svg)](./LICENSE)
-[![Version](https://img.shields.io/badge/Release-v2.0.0-2563EB.svg)](./docs/README.md)
+[![Version](https://img.shields.io/badge/Release-v2.0.0-2563EB.svg)](https://github.com/xfwlwork/motion-copy/releases/tag/v2.0.0)
 [![Next.js](https://img.shields.io/badge/Next.js-15-black)](https://nextjs.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-Python%203.12-009688)](https://fastapi.tiangolo.com/)
 [![Three.js](https://img.shields.io/badge/Three.js-WebGL%203D-049EF4)](https://threejs.org/)
 
 </div>
+
+---
+
+## 界面预览
+
+<table>
+  <tr>
+    <td width="50%">
+      <img src="./docs/screenshots/workbench-3d.png" alt="AI 3D 导演工作台" />
+      <p align="center"><b>AI 3D 导演工作台</b> — Three.js 多线程真 3D 风格与双引擎切换</p>
+    </td>
+    <td width="50%">
+      <img src="./docs/screenshots/home.png" alt="极简 Bento 首页" />
+      <p align="center"><b>极简 Bento 标本首页</b> — 7 套实时动效舞台与精选广场</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="./docs/screenshots/plaza.png" alt="开源动效广场" />
+      <p align="center"><b>开源动效广场</b> — 多框架开源动效模板检索与精选瀑布流</p>
+    </td>
+    <td width="50%">
+      <img src="./docs/screenshots/studio.png" alt="参数制作 Remix Studio" />
+      <p align="center"><b>参数制作（AI Remix）</b> — 可视化参数面板与一键成品 Prompt</p>
+    </td>
+  </tr>
+</table>
 
 ---
 
@@ -82,7 +109,7 @@ flowchart LR
 ### 方式一：Docker Compose 一键启动（推荐）
 
 ```bash
-git clone <你的仓库地址>
+git clone https://github.com/xfwlwork/motion-copy.git
 cd motion-copy
 docker compose up --build
 ```
