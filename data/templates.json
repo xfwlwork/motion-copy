@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-08T12:49:57.466Z",
+  "updatedAt": "2026-12-09T14:16:38.269Z",
   "items": [
     {
       "slug": "nolangz--popup-book-constraints",
@@ -163,7 +163,7 @@
       },
       "summarizedBy": "rule",
       "repoUpdatedAt": "2026-09-24T09:35:17Z",
-      "ingestedAt": "2026-12-08T12:49:46.880Z"
+      "ingestedAt": "2026-12-09T14:16:28.271Z"
     },
     {
       "slug": "remotion-dev--template-tiktok",
@@ -248,7 +248,7 @@
       },
       "summarizedBy": "rule",
       "repoUpdatedAt": "2026-11-24T17:20:25Z",
-      "ingestedAt": "2026-12-08T12:49:47.937Z"
+      "ingestedAt": "2026-12-09T14:16:29.467Z"
     },
     {
       "slug": "remotion-dev--template-audiogram",
@@ -413,7 +413,7 @@
       },
       "summarizedBy": "rule",
       "repoUpdatedAt": "2026-11-23T09:57:46Z",
-      "ingestedAt": "2026-12-08T12:49:49.305Z"
+      "ingestedAt": "2026-12-09T14:16:30.722Z"
     },
     {
       "slug": "che1008611--jinghong-30s",
@@ -540,7 +540,7 @@
         "丝滑缓动"
       ],
       "license": null,
-      "stars": 314,
+      "stars": 315,
       "defaultBranch": "main",
       "entryFiles": [],
       "variables": [],
@@ -563,7 +563,7 @@
       },
       "summarizedBy": "rule",
       "repoUpdatedAt": "2026-04-21T04:01:10Z",
-      "ingestedAt": "2026-12-08T12:49:50.784Z"
+      "ingestedAt": "2026-12-09T14:16:32.052Z"
     },
     {
       "slug": "remotion-dev--template-code-hike",
@@ -671,7 +671,7 @@
       },
       "summarizedBy": "rule",
       "repoUpdatedAt": "2026-11-23T09:58:05Z",
-      "ingestedAt": "2026-12-08T12:49:50.078Z"
+      "ingestedAt": "2026-12-09T14:16:31.351Z"
     },
     {
       "slug": "vulnwatch--aura-tutorials",
