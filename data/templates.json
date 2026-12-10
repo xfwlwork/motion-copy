@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-09T14:16:38.269Z",
+  "updatedAt": "2026-12-10T16:22:56.364Z",
   "items": [
     {
       "slug": "nolangz--popup-book-constraints",
@@ -41,7 +41,7 @@
       "fps": 12,
       "language": "zh-CN",
       "license": null,
-      "stars": 17,
+      "stars": 18,
       "defaultBranch": "main",
       "entryFiles": [
         "hyperframes.json",
@@ -163,7 +163,7 @@
       },
       "summarizedBy": "rule",
       "repoUpdatedAt": "2026-09-24T09:35:17Z",
-      "ingestedAt": "2026-12-09T14:16:28.271Z"
+      "ingestedAt": "2026-12-10T16:22:46.104Z"
     },
     {
       "slug": "remotion-dev--template-tiktok",
@@ -198,7 +198,7 @@
       "width": 1080,
       "height": 1920,
       "license": null,
-      "stars": 313,
+      "stars": 315,
       "defaultBranch": "main",
       "entryFiles": [
         "remotion.config.ts",
@@ -248,7 +248,7 @@
       },
       "summarizedBy": "rule",
       "repoUpdatedAt": "2026-11-24T17:20:25Z",
-      "ingestedAt": "2026-12-09T14:16:29.467Z"
+      "ingestedAt": "2026-12-10T16:22:47.071Z"
     },
     {
       "slug": "remotion-dev--template-audiogram",
@@ -413,7 +413,171 @@
       },
       "summarizedBy": "rule",
       "repoUpdatedAt": "2026-11-23T09:57:46Z",
-      "ingestedAt": "2026-12-09T14:16:30.722Z"
+      "ingestedAt": "2026-12-10T16:22:48.829Z"
+    },
+    {
+      "slug": "cuongyd196--remotion-cuongit-template",
+      "repoFullName": "Cuongyd196/remotion-cuongit-template",
+      "repoUrl": "https://github.com/Cuongyd196/remotion-cuongit-template",
+      "homepage": "https://cuongit.net/products/remotion-cuongit-template",
+      "author": {
+        "login": "Cuongyd196",
+        "avatarUrl": "https://avatars.githubusercontent.com/u/62423513?v=4",
+        "profileUrl": "https://github.com/Cuongyd196"
+      },
+      "title": "Remotion Short Video Skills",
+      "originalName": "remotion-cuongit-template",
+      "summary": "Bộ skill cho AI agent tạo video ngắn 9:16 bằng Remotion: giải thích chủ đề, giới thiệu GitHub repo, so sánh hai lựa chọn；内置 1 项结构化可调参数。",
+      "framework": "remotion",
+      "techStack": [
+        "Remotion",
+        "React",
+        "Tailwind CSS",
+        "Zod Schema",
+        "TypeScript"
+      ],
+      "categories": [
+        "界面演示"
+      ],
+      "styleTags": [
+        "定格纸艺",
+        "立体 3D",
+        "Remotion"
+      ],
+      "aspectRatio": "9:16",
+      "width": 1080,
+      "height": 1920,
+      "fps": 30,
+      "license": "MIT",
+      "stars": 267,
+      "defaultBranch": "main",
+      "entryFiles": [
+        "remotion.config.ts",
+        "src/Root.tsx",
+        "package.json",
+        "src/CitVoiceStudioRepo/CitVoiceStudioRepo.tsx",
+        "src/CitVoiceStudioRepo/audioData.ts",
+        "src/CitVoiceStudioRepo/components/BrandHeader.tsx"
+      ],
+      "variables": [
+        {
+          "id": "channelName",
+          "type": "string",
+          "label": "channelName",
+          "defaultValue": "process.env.CHANNEL_NAME || \"CƯỜNG IT"
+        }
+      ],
+      "compositions": [
+        {
+          "id": "MoTrangWeb",
+          "name": "MoTrangWeb",
+          "fps": 30,
+          "width": 1080,
+          "height": 1920
+        },
+        {
+          "id": "EmbedGoogleDriveVideo",
+          "name": "EmbedGoogleDriveVideo",
+          "fps": 30,
+          "width": 1080,
+          "height": 1920
+        },
+        {
+          "id": "DevVsDevops",
+          "name": "DevVsDevops",
+          "fps": 30,
+          "width": 1080,
+          "height": 1920
+        },
+        {
+          "id": "CitVoiceStudioRepo",
+          "name": "CitVoiceStudioRepo",
+          "fps": 30,
+          "width": 1080,
+          "height": 1920
+        },
+        {
+          "id": "DockerExplainer",
+          "name": "DockerExplainer",
+          "fps": 30,
+          "width": 1080,
+          "height": 1920,
+          "durationSec": 42.7
+        }
+      ],
+      "tracks": {
+        "hasCaptions": true,
+        "hasAudio": true,
+        "audioFiles": [
+          "public/audio/CitVoiceStudioRepo/01_hook.wav",
+          "public/audio/CitVoiceStudioRepo/02_pain.wav",
+          "public/audio/CitVoiceStudioRepo/03_intro.wav",
+          "public/audio/CitVoiceStudioRepo/04_usage.wav",
+          "public/audio/CitVoiceStudioRepo/05_features.wav",
+          "public/audio/CitVoiceStudioRepo/06_origin.wav",
+          "public/audio/CitVoiceStudioRepo/07_outro.wav",
+          "public/audio/DevVsDevops/01_hook.wav",
+          "public/audio/DevVsDevops/02_core.wav",
+          "public/audio/DevVsDevops/03_a.wav",
+          "public/audio/DevVsDevops/04_b.wav",
+          "public/audio/DevVsDevops/05_versus.wav",
+          "public/audio/DevVsDevops/06_verdict.wav",
+          "public/audio/DockerExplainer/scene1_hook.mp3",
+          "public/audio/DockerExplainer/scene2_problem.mp3",
+          "public/audio/DockerExplainer/scene3_container.mp3",
+          "public/audio/DockerExplainer/scene4_image_dockerfile.mp3",
+          "public/audio/DockerExplainer/scene5_benefits.mp3",
+          "public/audio/DockerExplainer/scene6_outro.mp3",
+          "public/audio/EmbedGoogleDriveVideo/01_hook.wav",
+          "public/audio/EmbedGoogleDriveVideo/02_source.wav",
+          "public/audio/EmbedGoogleDriveVideo/03_link.wav",
+          "public/audio/EmbedGoogleDriveVideo/04_iframe.wav",
+          "public/audio/EmbedGoogleDriveVideo/05_options.wav",
+          "public/audio/EmbedGoogleDriveVideo/06_notes.wav",
+          "public/audio/EmbedGoogleDriveVideo/07_outro.wav",
+          "public/audio/MoTrangWeb/01.wav",
+          "public/audio/MoTrangWeb/02.wav",
+          "public/audio/MoTrangWeb/03.wav",
+          "public/audio/MoTrangWeb/04.wav",
+          "public/audio/MoTrangWeb/05.wav",
+          "public/audio/MoTrangWeb/06.wav",
+          "public/audio/MoTrangWeb/07.wav",
+          "public/audio/MoTrangWeb/08.wav",
+          "public/audio/MoTrangWeb/09.wav",
+          "public/audio/MoTrangWeb/10.wav",
+          "public/audio/MoTrangWeb/11.wav",
+          "public/audio/MoTrangWeb/12.wav",
+          "public/sfx/emphasis/ding.wav",
+          "public/sfx/emphasis/tick.wav",
+          "public/sfx/outro/chime.wav",
+          "public/sfx/transition/mallet.wav",
+          "public/sfx/transition/pop.wav"
+        ],
+        "customFonts": [
+          "public/fonts/BeVietnamPro-Black.ttf",
+          "public/fonts/BeVietnamPro-Bold.ttf",
+          "public/fonts/BeVietnamPro-Regular.ttf"
+        ]
+      },
+      "media": {
+        "status": "ready",
+        "kind": "image",
+        "localPath": "/media/cuongyd196--remotion-cuongit-template.jpg",
+        "sourceUrl": "https://raw.githubusercontent.com/Cuongyd196/remotion-cuongit-template/main/assets/skill-topic-explainer.jpg",
+        "width": 540,
+        "height": 1110,
+        "renderCommand": "npm run build  # remotion bundle",
+        "note": "已从源仓库自动采集静态预览图并缓存至本地。"
+      },
+      "remixPrompt": "请直接使用开源动效模板「Remotion Short Video Skills」（https://github.com/Cuongyd196/remotion-cuongit-template）完成内容 Remix，保留原项目的核心视觉质感与节奏结构：\n1. 框架与技术栈：remotion（Remotion / React / Tailwind CSS / Zod Schema / TypeScript）\n2. 画面规格：保持原始 1080×1920\n3. 合成/组件入口：`MoTrangWeb`、`EmbedGoogleDriveVideo`、`DevVsDevops`、`CitVoiceStudioRepo`、`DockerExplainer`\n4. 内置可调参数 / 变量：\n- `channelName` (string, 默认值: \"process.env.CHANNEL_NAME || \\\"CƯỜNG IT\"): channelName\n请先克隆仓库并验证本地可运行，将所有可替换文案与品牌主色抽离为清晰的顶部配置常量，保留原有动效曲线与节奏结构，然后输出预览启动方式。",
+      "commands": {
+        "install": "npm install",
+        "dev": "npm run dev  # remotion studio",
+        "render": "npm run build  # remotion bundle"
+      },
+      "summarizedBy": "rule",
+      "repoUpdatedAt": "2026-12-10T14:44:00Z",
+      "ingestedAt": "2026-12-10T16:22:56.363Z"
     },
     {
       "slug": "che1008611--jinghong-30s",
@@ -540,7 +704,7 @@
         "丝滑缓动"
       ],
       "license": null,
-      "stars": 315,
+      "stars": 316,
       "defaultBranch": "main",
       "entryFiles": [],
       "variables": [],
@@ -563,7 +727,7 @@
       },
       "summarizedBy": "rule",
       "repoUpdatedAt": "2026-04-21T04:01:10Z",
-      "ingestedAt": "2026-12-09T14:16:32.052Z"
+      "ingestedAt": "2026-12-10T16:22:50.240Z"
     },
     {
       "slug": "remotion-dev--template-code-hike",
@@ -671,7 +835,7 @@
       },
       "summarizedBy": "rule",
       "repoUpdatedAt": "2026-11-23T09:58:05Z",
-      "ingestedAt": "2026-12-09T14:16:31.351Z"
+      "ingestedAt": "2026-12-10T16:22:49.545Z"
     },
     {
       "slug": "vulnwatch--aura-tutorials",
