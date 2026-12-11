@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-10T16:22:56.364Z",
+  "updatedAt": "2026-12-11T17:39:33.124Z",
   "items": [
     {
       "slug": "nolangz--popup-book-constraints",
@@ -41,7 +41,7 @@
       "fps": 12,
       "language": "zh-CN",
       "license": null,
-      "stars": 18,
+      "stars": 19,
       "defaultBranch": "main",
       "entryFiles": [
         "hyperframes.json",
@@ -163,7 +163,7 @@
       },
       "summarizedBy": "rule",
       "repoUpdatedAt": "2026-09-24T09:35:17Z",
-      "ingestedAt": "2026-12-10T16:22:46.104Z"
+      "ingestedAt": "2026-12-11T17:39:21.998Z"
     },
     {
       "slug": "remotion-dev--template-tiktok",
@@ -198,7 +198,7 @@
       "width": 1080,
       "height": 1920,
       "license": null,
-      "stars": 315,
+      "stars": 316,
       "defaultBranch": "main",
       "entryFiles": [
         "remotion.config.ts",
@@ -248,7 +248,7 @@
       },
       "summarizedBy": "rule",
       "repoUpdatedAt": "2026-11-24T17:20:25Z",
-      "ingestedAt": "2026-12-10T16:22:47.071Z"
+      "ingestedAt": "2026-12-11T17:39:23.342Z"
     },
     {
       "slug": "remotion-dev--template-audiogram",
@@ -413,7 +413,7 @@
       },
       "summarizedBy": "rule",
       "repoUpdatedAt": "2026-11-23T09:57:46Z",
-      "ingestedAt": "2026-12-10T16:22:48.829Z"
+      "ingestedAt": "2026-12-11T17:39:25.008Z"
     },
     {
       "slug": "cuongyd196--remotion-cuongit-template",
@@ -704,7 +704,7 @@
         "丝滑缓动"
       ],
       "license": null,
-      "stars": 316,
+      "stars": 320,
       "defaultBranch": "main",
       "entryFiles": [],
       "variables": [],
@@ -727,7 +727,7 @@
       },
       "summarizedBy": "rule",
       "repoUpdatedAt": "2026-04-21T04:01:10Z",
-      "ingestedAt": "2026-12-10T16:22:50.240Z"
+      "ingestedAt": "2026-12-11T17:39:26.590Z"
     },
     {
       "slug": "remotion-dev--template-code-hike",
@@ -835,7 +835,7 @@
       },
       "summarizedBy": "rule",
       "repoUpdatedAt": "2026-11-23T09:58:05Z",
-      "ingestedAt": "2026-12-10T16:22:49.545Z"
+      "ingestedAt": "2026-12-11T17:39:25.891Z"
     },
     {
       "slug": "vulnwatch--aura-tutorials",
