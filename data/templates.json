@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-12-11T17:39:33.124Z",
+  "updatedAt": "2026-12-12T16:30:33.033Z",
   "items": [
     {
       "slug": "nolangz--popup-book-constraints",
@@ -163,7 +163,7 @@
       },
       "summarizedBy": "rule",
       "repoUpdatedAt": "2026-09-24T09:35:17Z",
-      "ingestedAt": "2026-12-11T17:39:21.998Z"
+      "ingestedAt": "2026-12-12T16:30:24.837Z"
     },
     {
       "slug": "remotion-dev--template-tiktok",
@@ -248,7 +248,7 @@
       },
       "summarizedBy": "rule",
       "repoUpdatedAt": "2026-11-24T17:20:25Z",
-      "ingestedAt": "2026-12-11T17:39:23.342Z"
+      "ingestedAt": "2026-12-12T16:30:25.696Z"
     },
     {
       "slug": "remotion-dev--template-audiogram",
@@ -413,7 +413,7 @@
       },
       "summarizedBy": "rule",
       "repoUpdatedAt": "2026-11-23T09:57:46Z",
-      "ingestedAt": "2026-12-11T17:39:25.008Z"
+      "ingestedAt": "2026-12-12T16:30:26.876Z"
     },
     {
       "slug": "cuongyd196--remotion-cuongit-template",
@@ -704,7 +704,7 @@
         "丝滑缓动"
       ],
       "license": null,
-      "stars": 320,
+      "stars": 321,
       "defaultBranch": "main",
       "entryFiles": [],
       "variables": [],
@@ -727,7 +727,7 @@
       },
       "summarizedBy": "rule",
       "repoUpdatedAt": "2026-04-21T04:01:10Z",
-      "ingestedAt": "2026-12-11T17:39:26.590Z"
+      "ingestedAt": "2026-12-12T16:30:28.061Z"
     },
     {
       "slug": "remotion-dev--template-code-hike",
@@ -835,7 +835,7 @@
       },
       "summarizedBy": "rule",
       "repoUpdatedAt": "2026-11-23T09:58:05Z",
-      "ingestedAt": "2026-12-11T17:39:25.891Z"
+      "ingestedAt": "2026-12-12T16:30:27.487Z"
     },
     {
       "slug": "vulnwatch--aura-tutorials",
