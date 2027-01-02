@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2027-01-01T09:18:51.755Z",
+  "updatedAt": "2027-01-02T08:47:49.874Z",
   "items": [
     {
       "slug": "nolangz--popup-book-constraints",
@@ -163,7 +163,7 @@
       },
       "summarizedBy": "rule",
       "repoUpdatedAt": "2026-09-24T09:35:17Z",
-      "ingestedAt": "2027-01-01T09:18:44.204Z"
+      "ingestedAt": "2027-01-02T08:47:40.714Z"
     },
     {
       "slug": "remotion-dev--template-tiktok",
@@ -248,7 +248,7 @@
       },
       "summarizedBy": "rule",
       "repoUpdatedAt": "2026-12-28T09:49:41Z",
-      "ingestedAt": "2027-01-01T09:18:45.004Z"
+      "ingestedAt": "2027-01-02T08:47:41.733Z"
     },
     {
       "slug": "remotion-dev--template-audiogram",
@@ -413,7 +413,7 @@
       },
       "summarizedBy": "rule",
       "repoUpdatedAt": "2026-12-21T15:12:01Z",
-      "ingestedAt": "2027-01-01T09:18:45.958Z"
+      "ingestedAt": "2027-01-02T08:47:42.974Z"
     },
     {
       "slug": "cuongyd196--remotion-cuongit-template",
@@ -596,7 +596,7 @@
       "techStack": [
         "HyperFrames",
         "Three.js",
-        "JavaScript"
+        "HTML"
       ],
       "categories": [
         "文字排版"
@@ -605,17 +605,16 @@
         "暗黑科技",
         "HyperFrames"
       ],
-      "language": "en",
       "license": "Apache-2.0",
-      "stars": 53,
+      "stars": 63,
       "defaultBranch": "main",
       "entryFiles": [
-        "index.html",
         "package.json",
-        "src/biped.js",
-        "src/body.js",
-        "src/clips.js",
-        "src/drake.js"
+        "src/actions/armscrossed.js",
+        "src/actions/armsup.js",
+        "src/actions/backaway.js",
+        "src/actions/beckon.js",
+        "src/actions/bless.js"
       ],
       "variables": [],
       "compositions": [],
@@ -629,19 +628,19 @@
         "status": "ready",
         "kind": "video",
         "localPath": "/media/riponcm--charai.mp4",
-        "sourceUrl": "https://raw.githubusercontent.com/riponcm/CharAI/main/media/cases/animal-bird-flight.mp4",
+        "sourceUrl": "https://raw.githubusercontent.com/riponcm/CharAI/main/website/media/cases/animal-bird-flight.mp4",
         "renderCommand": "npm run render",
         "note": "已从源仓库自动采集效果视频并缓存至本地。"
       },
-      "remixPrompt": "请直接使用开源动效模板「CharAI: 2D character animation engine and AI agent skill」（https://github.com/riponcm/CharAI）完成内容 Remix，保留原项目的核心视觉质感与节奏结构：\n1. 框架与技术栈：hyperframes（HyperFrames / Three.js / JavaScript）\n2. 画面规格：保持原模板默认画幅比例\n4. 内置可调参数 / 变量：\n- 请先扫描仓库入口文件与配置文件中的文案、配色及时间轴常量\n请先克隆仓库并验证本地可运行，将所有可替换文案与品牌主色抽离为清晰的顶部配置常量，保留原有动效曲线与节奏结构，然后输出预览启动方式。",
+      "remixPrompt": "请直接使用开源动效模板「CharAI: 2D character animation engine and AI agent skill」（https://github.com/riponcm/CharAI）完成内容 Remix，保留原项目的核心视觉质感与节奏结构：\n1. 框架与技术栈：hyperframes（HyperFrames / Three.js / HTML）\n2. 画面规格：保持原模板默认画幅比例\n4. 内置可调参数 / 变量：\n- 请先扫描仓库入口文件与配置文件中的文案、配色及时间轴常量\n请先克隆仓库并验证本地可运行，将所有可替换文案与品牌主色抽离为清晰的顶部配置常量，保留原有动效曲线与节奏结构，然后输出预览启动方式。",
       "commands": {
         "install": "npm install",
         "dev": "npm run dev",
         "render": "npm run render"
       },
       "summarizedBy": "rule",
-      "repoUpdatedAt": "2026-12-30T06:25:15Z",
-      "ingestedAt": "2026-12-30T08:58:58.351Z"
+      "repoUpdatedAt": "2027-01-02T06:45:09Z",
+      "ingestedAt": "2027-01-02T08:47:49.872Z"
     },
     {
       "slug": "che1008611--jinghong-30s",
@@ -768,7 +767,7 @@
         "丝滑缓动"
       ],
       "license": null,
-      "stars": 339,
+      "stars": 340,
       "defaultBranch": "main",
       "entryFiles": [],
       "variables": [],
@@ -791,7 +790,7 @@
       },
       "summarizedBy": "rule",
       "repoUpdatedAt": "2026-04-21T04:01:10Z",
-      "ingestedAt": "2027-01-01T09:18:47.101Z"
+      "ingestedAt": "2027-01-02T08:47:44.208Z"
     },
     {
       "slug": "remotion-dev--template-code-hike",
@@ -899,7 +898,7 @@
       },
       "summarizedBy": "rule",
       "repoUpdatedAt": "2026-11-23T09:58:05Z",
-      "ingestedAt": "2027-01-01T09:18:46.512Z"
+      "ingestedAt": "2027-01-02T08:47:43.679Z"
     },
     {
       "slug": "vulnwatch--aura-tutorials",
